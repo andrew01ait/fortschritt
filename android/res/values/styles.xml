@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Let Android configure the bars when it creates the window decor. -->
+    <style name="ConnectTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F6F9FA</item>
+        <item name="android:statusBarColor">#F6F9FA</item>
+        <item name="android:navigationBarColor">#F6F9FA</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>
