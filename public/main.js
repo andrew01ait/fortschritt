@@ -1,17 +1,19 @@
 import {icons} from './lib/icons.js'
 import {qr} from './lib/maptools.js'
-import {DEFAULT,shift,range,sum,demo,streak,records,km,byDay,valid,parseSteps,pad,today,week,dist,splitRoute} from './core.js'
+import {DEFAULT,EARTH,shift,range,sum,demo,streak,records,km,byDay,valid,parseSteps,pad,today,week,dist,splitRoute} from './core.js'
 import {cityList,targets,skyline} from './places.js'
 import {api,random,openBox,exchange,seal} from './network.js'
 import {earthPeriods,earthPercent,shareOfEarth,EQUATOR_KM} from './earth.js'
 import {postcard} from './postcards.js'
 import {routeProgress,routeStart,routeTimeline,legShare,prepareDraft,removeStop,restoreStop,raceGap,contributions} from './journey.js'
 import {readHistory,previewHistory,importedDays,minuteProfile,timeAtDistance,stepsInRange,importedThisWeek,needsWeekImport} from './history.js'
-import {walkingPace,remainingDays,arrivalDates,activityStats,trendWindow,recordPodiums} from './insights.js'
+import {walkingPace,remainingDays,arrivalDates,activityStats,trendWindow,recordPodiums,recordedYears,fullYearAverage} from './insights.js'
 import {makeMap} from './map.js'
-import {repeatLabel} from './rounds.js'
+import {repeatLabel,raceReport,lateRoundOpen} from './rounds.js'
+import {challengeLists,matchingRaces,needsRoundCheck,personalGoal,isPersonalPeriod,isPersonalGoal,MAX_PERSONAL_GOAL,personalPace,personalForecast,challengePeriodLabel} from './challenge-cards.js'
 import {connectChannel,connectIntent} from './connect.js'
 import {APP_SHARE_URL,shareApp} from './share-app.js'
+import {SPACE_MILESTONES,cosmosAvailable,cosmosProgress,cosmosArrival,cosmosArtwork} from './cosmos.js'
 const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)]
 const esc=s=>String(s??'').replace(/[<>"'&]/g,x=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[x]))
 const I=(k,s=20)=>`<svg class="icon" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[k]||icons.info}</svg>`
@@ -20,21 +22,25 @@ const ico=(a,ic,l,cl='ico',attrs='')=>`<button type="button" data-a="${a}" class
 const line=(a,ic,l,sub='')=>btn(a,ic,`<span>${l}${sub?`<small>${sub}</small>`:''}</span>${I('chevron-right',17)}`,'line')
 const seg=(key,values,selected)=>`<div class="seg">${values.map(([id,text])=>`<button type="button" data-a="${key}:${id}" class="${selected==id?'on':''}" aria-pressed="${selected==id}">${text}</button>`).join('')}</div>`
 const units=['Tag','Monat','Jahr'],names=['Karte','Ziele','Challenge','Statistik'],ics=['map','flag','trophy','chart-no-axes-column']
+const periodsList=[...units,'Gesamt']
 const datefmt=(d,u=0,short=false)=>new Intl.DateTimeFormat('de-AT',{timeZone:'UTC',...u===2?{year:'numeric'}:u===1?{month:'long',year:'numeric'}:short?{day:'2-digit',month:'2-digit',year:'numeric'}:{day:'numeric',month:'long',year:'numeric'}}).format(new Date(d))
 const short=d=>datefmt(d,0,true),when=ms=>new Date(ms).toLocaleString('de-AT',{dateStyle:'short',timeStyle:'short'})
 const int=n=>Math.round(n).toLocaleString('de-DE'),num=(n,k=1)=>n.toLocaleString('de-DE',{minimumFractionDigits:k,maximumFractionDigits:k})
 const len=k=>k<1&&k>0?int(k*1000)+' m':num(k)+' km'
 const remaining=k=>k<=0?'Ziel erreicht':k<1?'Noch '+Math.ceil(k*1000)+' m':'Noch '+num(k)+' km'
-const progress=(d,g)=>{
+const progress=(d,g,tag='div')=>{
  const pct=g>0?Math.min(100,d/g*100):100
- return `<div class="track" role="progressbar" aria-label="Fortschritt" aria-valuenow="${Math.min(pct===100?100:99,Math.round(pct))}" aria-valuemin="0" aria-valuemax="100"><b style="width:${pct}%"></b></div>`
+ return `<${tag} class="track" role="progressbar" aria-label="Fortschritt" aria-valuenow="${Math.min(pct===100?100:99,Math.round(pct))}" aria-valuemin="0" aria-valuemax="100"><b style="width:${pct}%"></b></${tag}>`
 }
 const read=(k,v)=>{try{return JSON.parse(localStorage.getItem('fort.'+k))??v}catch{return v}}
 const write=(k,v)=>localStorage.setItem('fort.'+k,JSON.stringify(v))
 let data=read('data',{days:{},prefs:{},races:{}})
 const opts={home:DEFAULT,homeName:'Wien',theme:'city',light:'auto',online:true,show:true,auto:true,routes:[],routeId:0,deviceName:/Android|iPhone/i.test(navigator.userAgent)?'Smartphone':'Computer',extra:[],pin:{},...read('options',{})}
 let now=today(),date=now,u=1,tab=0,mode='circle',draft=null,homeDraft=null,expanded=false,mini=false,statsUnit=0,statsYear='all',statsDir=1,viewList='next'
-let highlighted=null,selectedStop=null,globe,road,removed=[],pace
+let highlighted=null,selectedStop=null,globe,road,removed=[],pace,spaceView=false,lastCosmosStage=null,cosmosZoom=null
+const canCosmos=()=>cosmosAvailable(tab,mode,u,!!(draft||homeDraft))
+const inCosmos=()=>canCosmos()&&spaceView
+const cosmos=()=>cosmosProgress(globe.total.distance,pace,cosmosZoom)
 if(opts.travelMode==='route'&&opts.routes.length)mode='route'
 let dev=read('device',null),deviceList=[],pending=null,activity={},night=false,plan,installEvent=null,goalList=[],rows,steps,distances,demoMode,focus,earned,activeGoal
 let syncJob,refreshJob,toastTimer,cityData=[],codeURL='',viewRace='',lastSync=read('lastSync',0)
@@ -59,16 +65,15 @@ function calculate(){
  now=today()
  demoMode=!hasData()&&!opts.blank
  rows=demoMode?demo(now):byDay(data.days)
- if(u===3&&(mode!=='route'||!journey()))u=2
  globe=earthPeriods(rows,stride(),date,now)
  const route=mode==='route'?journey():null
  const timeline=route&&routeTimeline(rows,route.startDate,date,u,now)
- steps=timeline?.totals??units.map((_,i)=>sum(rows,...range(date,i)))
+ steps=timeline?.totals??[...units.map((_,i)=>sum(rows,...range(date,i))),globe.total]
  distances=steps.map(s=>km(s.steps,stride()))
  goalList=targets(opts.home,opts.extra)
  pace=walkingPace(timeline?.eligible??rows,stride(),date,u,now)
  if(mode==='circle'){
-  const [a,b]=range(date,u)
+  const [a,b]=u===3?[globe.total.start,now]:range(date,u)
   const arrivals=arrivalDates(rows,stride(),a,b>now?now:b,goalList)
   goalList.forEach((g,i)=>g.reached=arrivals[i])
   if(highlighted)highlighted=goalList.find(g=>g.name===highlighted.name&&g.d===highlighted.d)||null
@@ -99,16 +104,17 @@ function calculate(){
 $('#root').innerHTML=`<header><button class="brand" data-a="tab:0" aria-label="fort.schritt – Karte"><img src="/icon.svg" width="42" height="42" alt=""><svg viewBox="0 0 2052 498" aria-hidden="true"><use href="/wordmark.svg#wordmark"></use></svg></button>
 <nav id="tabs" aria-label="Hauptnavigation">${names.map((n,i)=>btn('tab:'+i,ics[i],`<span>${n}</span>`)).join('')}</nav>
 <div class="account"><button id="source" data-a="source" aria-label="Datenquelle und Import"></button>${ico('share-app','share-2','App teilen')}${ico('settings','settings','Einstellungen')}</div></header>
-<div id="space"><div id="map" aria-label="Interaktive Karte der zurückgelegten Distanz"></div>
+<div id="space"><div id="map" aria-label="Interaktive Karte der zurückgelegten Distanz"></div><section id="cosmos" aria-label="Weltraumvergleich" hidden></section>
 <div class="over">
 <div id="pins"><button id="homePin" data-a="home" hidden></button><button id="flagPin" data-a="goal" hidden></button><div id="kmPin" hidden></div></div>
-<div id="switch"></div>
+<div id="switch"></div><div id="cosmosTools" hidden></div>
 <div id="tools">${ico('layers','layers','Kartendarstellung','mapbtn')}<div class="zooms">${ico('plus','plus','Vergrößern','mapbtn')}${ico('minus','minus','Verkleinern','mapbtn')}</div>${ico('fit','locate-fixed','Karte zentrieren','mapbtn')}${ico('fitAll','expand','Ganze Strecke zeigen','mapbtn','hidden')}</div>
 <button id="sectionFocus" data-a="fit" title="Zum Zeitraum zurückkehren" hidden></button><div id="legend"></div>
-<div class="attribution"><span id="scale"></span><button data-a="credits"><span id="approx" hidden>Übersicht · </span>OpenFreeMap · © OpenStreetMap</button></div>
+<div class="attribution"><span id="scale"></span><button data-a="credits"><span id="approx" hidden>Übersicht · </span><span class="standard-credit">OpenFreeMap · © OpenStreetMap</span><span class="world-credit">Weltübersicht · Natural Earth</span></button></div>
 </div>
 <aside id="panel" aria-label="Übersicht"><button id="grip" data-a="grip" aria-label="Ansicht vergrößern oder verkleinern"><i></i></button><div id="body"></div></aside></div>
 <aside id="weekPrompt" hidden role="status"></aside>
+<aside id="pwaUpdate" hidden aria-label="App-Update"><span role="status">Neue Version verfügbar</span>${btn('applyPwaUpdate','refresh-cw','Neu laden','primary')}</aside>
 <dialog id="modal"><div id="dialogBody"></div></dialog><div id="toast" role="status" hidden></div><input hidden type="file" id="pick" accept=".json,.csv,.txt,application/json,text/csv">`
 const map=makeMap($('#map'),(p,i,action)=>{
  if(draft&&action==='select'){pointOptions(i);return}
@@ -139,13 +145,13 @@ const periodLabel=()=>u===3?'Gesamt':datefmt(date,u)
 const contributionTitle=()=>u===3?'Gesamt':u===0?(date===now?'Heute':short(date)):periodLabel()
 function period(){
  if(u===3){
-  const from=road.startDate||globe.total.first
-  const label=road.beforeStart?'Start am '+short(from):from?short(from)+' – '+short(now):'Alle erfassten Tage'
+  const from=road?.startDate||globe.total.first
+  const label=road?.beforeStart?'Start am '+short(from):from?short(from)+' – '+short(now):'Alle erfassten Tage'
   return `<div class="dates all-dates">${I('calendar-range',17)}${label}</div>`
  }
  return `<div class="dates">${ico('back','chevron-left','Zurück','navbtn',date<='2000-01-01'?'disabled':'')}<button class="calendar" data-a="date">${I('calendar-days',17)}${datefmt(date,u)}</button>${ico('next','chevron-right','Weiter','navbtn',range(date,u)[1]>=now?'disabled':'')}</div>`
 }
-function periods(){return seg('unit',(road?[...units,'Gesamt']:units).map((t,i)=>[i,t]),u)+period()}
+function periods(){return seg('unit',periodsList.map((t,i)=>[i,t]),u)+period()}
 function chart(){
  const days=[],labels=[],ids=[],chosen=[]
  let start=range(date,u)[0]
@@ -250,13 +256,41 @@ function coverage(){
  const s=steps[u],end=range(date,u)[1],n=sum({},range(date,u)[0],end>now?now:end).days
  return n>s.count&&s.count>0?`<small class="coverage">${s.count} von ${n} Tagen mit Daten</small>`:''
 }
+function cosmosEta(model){
+ if(model.days===null)return 'Noch keine Prognose'
+ const arrival=cosmosArrival(now,model.days)
+ if(model.days<=730&&arrival)return 'ca. '+short(arrival)
+ return arrival?'ca. '+arrival.slice(0,4):'ca. '+int(model.days/365.25)+' Jahre'
+}
+function cosmosCard(){
+ const m=cosmos(),next=m.next
+ if(!m.known)return `<button class="cosmos-card" data-a="cosmosDetail"><span><b>Dein Weltraumvergleich</b><small>Keine Tageswerte · Meilensteine ansehen</small></span>${I('chevron-right',17)}</button>`
+ if(m.finished)return `<button class="cosmos-card" data-a="cosmosDetail"><span><b>${I('trophy',17)} Alle Meilensteine erreicht!</b><small>Mindestens eine Astronomische Einheit</small></span>${I('chevron-right',17)}</button>`
+ return `<button class="cosmos-card" data-a="cosmosDetail" aria-label="Weltraum-Meilensteine ansehen"><span class="cosmos-card-main"><small>Nächster Meilenstein · ${esc(stagePercent(m.percent))}</small><b>${I(next.icon,17)} ${next.name}</b><span>${remaining(m.left)} · ${cosmosEta(m)}</span>${progress(m.walked,next.distance,'span')}</span>${I('chevron-right',17)}</button>`
+}
+function cosmosDetail(){
+ const m=cosmos(),achieved=new Set(m.reached.map(a=>a.id))
+ show('Deine Weltraumreise',`<p>Vergleich deiner insgesamt gegangenen Kilometer mit astronomischen Größen. Die Illustration nutzt einen gestauchten Maßstab und ist keine echte Flugbahn.</p>
+ <div class="cosmos-detail">${SPACE_MILESTONES.map(a=>`<div class="space-milestone ${achieved.has(a.id)?'reached':''}"><span class="space-symbol">${I(achieved.has(a.id)?'circle-check':a.icon,21)}</span><div><b>${a.name}</b><small>${a.detail}</small><small>${int(a.distance)} km${achieved.has(a.id)?' · Erreicht':m.known?' · '+esc(stagePercent(m.walked/a.distance*100)):''}</small>${m.known?progress(m.walked,a.distance):''}</div></div>`).join('')}</div>
+ <p class="note">${demoMode?'Beispieldaten. ':''}${m.known?'Deine Strecke: '+len(m.walked)+'. ':''}${m.next?'Nächstes Ziel: '+m.next.name+' · '+cosmosEta(m)+'. ':''}${paceLabel()}. Die Schätzung nutzt abgeschlossene Tage mit Daten; heute zählt nur zur Strecke. Je weiter das Ziel, desto unsicherer die Prognose.</p>
+ <p class="note">Quellen: <a href="https://www.jpl.nasa.gov/edu/resources/lesson-plan/modeling-the-earth-moon-system/" target="_blank" rel="noreferrer">NASA/JPL · Erde und Mond</a> · <a href="https://science.nasa.gov/moon/by-the-numbers/" target="_blank" rel="noreferrer">NASA · Größenvergleich</a> · <a href="https://www.esa.int/media/geostationary-orbit" target="_blank" rel="noreferrer">ESA · Satellitenhöhe</a> · <a href="https://cneos.jpl.nasa.gov/glossary/au.html" target="_blank" rel="noreferrer">NASA/JPL · AU</a></p>`)
+}
+function drawCosmos(){
+ const m=cosmos(),node=$('#cosmos'),changed=lastCosmosStage!==m.stage
+ lastCosmosStage=m.stage
+ const caption=m.known?(m.finished?'Jenseits der Sonnenentfernung':m.next?'Nächstes Ziel: '+m.next.name:''):'Noch keine eigenen Tageswerte'
+ $('#cosmosTools').innerHTML=ico('cosmosZoom:in','plus','Weltraum: näher heranzoomen','mapbtn',m.stage===m.autoStage?'disabled':'')+ico('cosmosZoom:out','minus','Weltraum: weiter hinauszoomen','mapbtn',m.stage===2?'disabled':'')
+ node.innerHTML=`<div class="cosmos-scene${changed?' enter':''}">${cosmosArtwork(m)}</div><div class="cosmos-label"><strong>${m.label}</strong><small>${demoMode?'Beispieldaten · ':''}${caption}</small></div><div class="cosmos-scale">Symbolischer, gestauchter Maßstab · keine Flugbahn</div>`
+ node.style.setProperty('--cosmos-panel',mob()?$('#panel').offsetHeight+'px':'0px')
+}
 function overview(){
  if(homeDraft)return `<div class="title">${I('house')} Zuhause festlegen</div><p>Tippe auf die Karte oder verschiebe das Haus.</p><div class="coords">${homeDraft.p.map(n=>n.toFixed(5)).join(' · ')}</div><div class="buttons">${btn('cancel',null,'Abbrechen','secondary')}${btn('saveHome','check','Übernehmen','primary')}</div>`
  if(draft)return `<div class="between editorBar"><strong>${draft.points.length} ${draft.points.length===1?'Wegpunkt':'Wegpunkte'} · ${len(splitRoute(draft.points,0).total)}</strong>
  <div class="title-tools">${ico('pointList','signpost-big','Wegpunkte bearbeiten','ico',draft.points.length?'':'disabled')}${ico('undoPoint','rotate-ccw','Letzten Punkt entfernen','ico',draft.points.length?'':'disabled')}</div></div>
  ${removed.length?btn('restorePoint','history','Punkt '+(removed.at(-1).index+1)+' wiederherstellen','text restore'):'<p class="edit-help">Karte antippen zum Hinzufügen. Nummer ziehen zum Verschieben oder antippen zum Entfernen.</p>'}
  <div class="buttons">${btn('cancel',null,'Abbrechen','secondary')}${btn('addPlace','search','Ort','secondary')}${btn('nameRoute','check','Fertig','primary')}</div>`
- return `${periods()}${summary()}${earthTeaser()}${coverage()}${road?'':'<div class="chartWrap">'+chart()+'</div>'}${!steps[u].count&&!road?.beforeStart?btn('source','plus','Schritte hinzufügen','secondary full'):''}${mode==='circle'?nextGoal():routeCard()}${road&&road.report.parts.length?`<div class="route-breakdown"><h3>${u?'Beiträge nach '+bucketTitle():'Tagesbeitrag'}</h3>${partsList(road.report.parts.slice(0,3))}${road.report.parts.length>3?btn('contributions',null,'Alle Beiträge anzeigen','text'):''}</div>`:''}${metrics()}`
+ if(inCosmos())return `${periods()}${summary()}${cosmosCard()}${earthTeaser()}${!steps[u].count?btn('source','plus','Schritte hinzufügen','secondary full'):''}${metrics()}`
+ return `${periods()}${summary()}${earthTeaser()}${coverage()}${road||u===3?'':'<div class="chartWrap">'+chart()+'</div>'}${!road&&u===3&&focus>=Math.PI*EARTH?'<p class="note">Mit dieser Strecke liegt jeder Ort der Erde innerhalb deines Luftlinienradius.</p>':''}${!steps[u].count&&!road?.beforeStart?btn('source','plus','Schritte hinzufügen','secondary full'):''}${mode==='circle'?nextGoal():routeCard()}${road&&road.report.parts.length?`<div class="route-breakdown"><h3>${u?'Beiträge nach '+bucketTitle():'Tagesbeitrag'}</h3>${partsList(road.report.parts.slice(0,3))}${road.report.parts.length>3?btn('contributions',null,'Alle Beiträge anzeigen','text'):''}</div>`:''}${metrics()}`
 }
 function drawMap(reset,animate){
  const name=homeDraft?.name||opts.homeName
@@ -269,7 +303,7 @@ function drawMap(reset,animate){
  $('#flagPin').innerHTML=`<span>${I(marked?.reached?'check':'flag',18)}</span><b><span>${esc(flag)}</span>${subtitle?'<small>'+subtitle+'</small>':''}</b>`
  $('#flagPin').classList.toggle('arrived',!!marked?.reached)
  const offset=mob()?$('#panel').offsetHeight:$('#panel').offsetWidth+24
- map.update({home:h,km:distances,unit:road&&tab===1?3:u,mode:homeDraft?'home':mode,preview:!!draft,route,parts:!draft&&road?road.report.parts:[],colors:palette[opts.theme],accent:accent(),night,online:opts.online,show:opts.show,offset,goal:marked?.p,goalName:flag},reset,animate)
+ map.update({home:h,km:distances,unit:road&&tab===1?3:u,mode:homeDraft?'home':mode,preview:!!draft,route,parts:!draft&&road?road.report.parts:[],colors:palette[opts.theme],accent:accent(),night,online:opts.online,show:opts.show,offset,cosmosSwitch:canCosmos(),goal:marked?.p,goalName:flag},reset,animate)
 }
 function render(reset=false,animate=false){
  calculate()
@@ -281,14 +315,20 @@ function render(reset=false,animate=false){
  $('#body').innerHTML=[overview,goals,challenge,statistics][tab]()
  if(!tab&&mode==='route'&&!draft&&!homeDraft)$('#panel').dataset.route='yes';else delete $('#panel').dataset.route
  $('#body').scrollTop=reset?0:was
- const showMap=tab===0
- document.body.className=(showMap?'onMap ':'')+(draft||homeDraft?'editing ':'')+(expanded?'expanded ':'')+(mini?'mini ':'')
- $('#switch').innerHTML=seg('mode',[['circle',I('circle-dot',17)+'Kreise'],['route',I('route',17)+'Strecke']],mode)
- $('#legend').innerHTML=units.map((a,i)=>`<button type="button" class="${u===i?'on':''}" data-a="unit:${i}" style="--sw:${palette[opts.theme][i]}"><i></i><span>${a}</span><b>${steps[i].count?len(distances[i]):'–'}</b></button>`).join('')
+ const showMap=tab===0,showCosmos=inCosmos()
+ document.body.className=(showMap?'onMap ':'')+(draft||homeDraft?'editing ':'')+(expanded?'expanded ':'')+(mini?'mini ':'')+(showCosmos?'cosmos-mode ':'')
+ $('#switch').classList.toggle('has-cosmos',canCosmos())
+ $('#switch').innerHTML=seg('mode',[['circle',I('circle-dot',17)+'Kreise'],['route',I('route',17)+'Strecke']],mode)+(canCosmos()?`<div class="cosmos-switch">${seg('spaceView',[['earth',I('earth',16)+'Erde'],['space',I('moon',16)+'Weltraum']],showCosmos?'space':'earth')}</div>`:'')
+ $('#cosmos').hidden=!showCosmos
+ $('#cosmosTools').hidden=!showCosmos
+ $('#map').inert=showCosmos
+ $('#pins').inert=showCosmos
+ $('#tools').inert=showCosmos
+ $('#legend').innerHTML=periodsList.map((a,i)=>`<button type="button" class="${u===i?'on':''}" data-a="unit:${i}" style="--sw:${i===3?'#087e90':palette[opts.theme][i]}"><i></i><span>${a}</span><b>${steps[i].count?len(distances[i]):'–'}</b></button>`).join('')
  $('[data-a="fitAll"]').hidden=!road||!!draft||u>=2
  $('#legend').hidden=mode!=='circle'||!!homeDraft
  $('#switch').hidden=!!draft||!!homeDraft
- if(!mob()||showMap)drawMap(reset,animate)
+ if(showCosmos)drawCosmos();else{lastCosmosStage=null;if(!mob()||showMap)drawMap(reset,animate)}
 }
 function arrivalLabel(g){
  if(!g.reached)return 'Erreicht'
@@ -379,9 +419,9 @@ function showStop(i){
 function goals(){
  const head=`<div class="title">Reiseziele <div class="title-tools">${road?ico('routes','settings-2','Meine Strecken'):ico('findGoal','search','Ziel suchen')}</div></div>
  ${seg('goalMode',[['circle',I('circle-dot',17)+'Luftlinie'],['route',I('route',17)+'Eigene Strecke']],mode)}${periods()}`
- return head+(road?routeGoals():`<div class="between air-total"><strong>Gesamt · ${len(globe.total.distance||0)}</strong><span>${units[u]} · ${len(focus)}</span></div>`+journeyFeed())
+ return head+(road?routeGoals():`<div class="between air-total"><strong>Gesamt · ${len(globe.total.distance||0)}</strong><span>${u===3?(steps[u].count?int(steps[u].steps)+' Schritte':'Keine Tageswerte'):units[u]+' · '+len(focus)}</span></div>`+journeyFeed())
 }
-let statsPage=0,selectedSample='',weekday=null,rankPage=0
+let annualYear='',statsPage=0,selectedSample='',weekday=null,rankPage=0
 const weekNames=['Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag','Sonntag']
 const recordDay=d=>statsUnit?datefmt(d,1):short(d)
 const monthlyShort=d=>d.slice(5,7)+'.'+d.slice(0,4)
@@ -455,17 +495,43 @@ function statPodium(entries,strong){
  <div class="between"><strong>${I(strong?'trophy':'trending-down',18)}${title}</strong><small>Schritte</small></div>
  <div class="podium-steps">${[1,2,3].map(place).join('')}</div></section>`
 }
+function totalTab(label,item,unit){
+ const selected=unit===statsUnit
+ return `<button type="button" class="average-tab" data-a="stats:${unit}" aria-pressed="${selected}">
+ <span>${label} ${I(unit===2?'calendar-days':'chart-no-axes-column',17)}</span>
+ <strong>${item?.count?int(item.steps):'–'}</strong>
+ <small>${item?.count?'Schritte · '+len(km(item.steps,stride())):'Keine Daten'}</small></button>`
+}
+function totalsPlot(years,selected,total){
+ const value=statsUnit===2?selected:total
+ if(!value?.count)return '<p class="stat-empty">Noch keine erfassten Schritte.</p>'
+ const max=Math.max(1,...years.map(y=>y.steps))
+ return `<section class="trend-panel annual-panel">
+ <div class="between"><strong>${statsUnit===2?'Jahr '+selected.year:'Gesamtübersicht'}</strong><small>${int(value.count)} ${value.count===1?'Tag':'Tage'} mit Daten</small></div>
+ <div class="annual-values"><b>${int(value.steps)} Schritte · ${len(km(value.steps,stride()))}</b><small>${short(value.first)} – ${short(value.last)}</small></div>
+ <strong class="annual-title">Beiträge nach Jahren</strong>
+ <div class="barfield annual-bars" aria-label="Erfasste Schritte nach Jahren">${years.map(y=>
+ `<button type="button" data-a="annual:${y.year}" aria-pressed="${statsUnit===2&&y===selected}" aria-label="${y.year}: ${int(y.steps)} Schritte, ${len(km(y.steps,stride()))}, ${int(y.count)} Tage mit Daten">
+ <span><i style="height:${y.steps/max*100}%"></i></span><small>${y.year}</small></button>`).join('')}</div>
+ <small class="note">Summen zählen nur erfasste Tage inklusive heute. Für Ø pro Jahr zählen nur abgeschlossene Kalenderjahre mit Tageswerten für jeden Tag.</small>
+ ${btn('mapTotal','map',statsUnit===2?'Jahr auf der Karte':'Gesamt auf der Karte','secondary full')}
+ </section>`
+}
+const selectedYear=years=>years.find(y=>y.year===(statsYear==='all'?annualYear:statsYear))||years.at(-1)
 function statistics(){
- const stats=activityStats(rows,now,statsYear,goal()),arr=stats.groups[statsUnit]
+ const stats=activityStats(rows,now,statsYear,goal()),arr=stats.groups[statsUnit]??[]
+ const years=recordedYears(rows,now)
+ const selected=selectedYear(years),annualAverage=fullYearAverage(years,now)
+ const annualTile=statsYear==='all'?totalTab('Ø pro Jahr',annualAverage==null?null:{count:1,steps:annualAverage},2):totalTab('Jahr '+statsYear,selected,2)
  const {strong,weak}=recordPodiums(arr)
- return `<div class="title">Statistik<select id="year" aria-label="Jahresfilter">${['all',...new Set(Object.keys(rows).map(s=>s.slice(0,4)).sort().reverse())].map(y=>`<option value="${y}" ${statsYear===y?'selected':''}>${y==='all'?'Alle Jahre':y}</option>`).join('')}</select></div>
- <div class="duo averages">${stats.means.map(averageTab).join('')}</div>
- ${trendPlot(stats)}
- ${stats.count?weekdaysPlot(stats)+dailyGoalCard(stats):''}
+ return `<div class="title">Statistik${statsUnit<3?`<select id="year" aria-label="Jahresfilter">${['all',...new Set(Object.keys(rows).map(s=>s.slice(0,4)).sort().reverse())].map(y=>`<option value="${y}" ${statsYear===y?'selected':''}>${y==='all'?'Alle Jahre':y}</option>`).join('')}</select>`:''}</div>
+ <div class="duo averages">${stats.means.map(averageTab).join('')}${annualTile}${totalTab('Gesamt',globe.total,3)}</div>
+ ${statsUnit<2?trendPlot(stats):totalsPlot(years,selected,globe.total)}
+ ${statsUnit<2&&stats.count?weekdaysPlot(stats)+dailyGoalCard(stats):''}
  ${arr.length?`<div class="stat-records">${statPodium(strong,true)}${statPodium(weak,false)}</div>
  ${btn('rankings','chart-no-axes-column','Alle Ergebnisse ('+int(arr.length)+')','secondary full')}`:''}
  <button class="earth-hero" data-a="earth">${earthBadge(globe.total)}${I('chevron-right',19)}</button>
- ${btn('statsInfo','info','So werden die Werte berechnet','text')}`
+ ${statsUnit<2?btn('statsInfo','info','So werden die Werte berechnet','text'):''}`
 }
 function statsInfo(){
  show('Deine Durchschnittswerte',`<p>Für den Tagesdurchschnitt zählen alle abgeschlossenen Tage mit einem Wert. Auch 0 Schritte zählen. Für den Monatsdurchschnitt muss für jeden Tag des abgeschlossenen Monats ein Wert vorliegen.</p>
@@ -483,34 +549,98 @@ function rankings(){
  ${pages>1?`<div class="between">${ico('rankPage:prev','chevron-left','Vorherige Ergebnisse','navbtn',rankPage?'':'disabled')}<span>${first+1}–${Math.min(first+limit,arr.length)} von ${int(arr.length)}</span>${ico('rankPage:next','chevron-right','Weitere Ergebnisse','navbtn',rankPage+1<pages?'':'disabled')}</div>`:''}
  <div class="list">${ranked.slice(first,first+limit).map(([d,n],i)=>`<button class="rank" data-a="record:${d}"><span>${first+i+1}</span><span>${recordDay(d)}<small>${int(n)} Schritte · ${esc(earthPercent(km(n,stride())))}</small></span><b>${len(km(n,stride()))}</b></button>`).join('')}</div>`)
 }
-function raceSummary(r){
+function raceFacts(r){
  const i=r.players?.findIndex(p=>p.me)??-1
- const me=r.players?.[i],win=r.players?.find(p=>p.finish)
+ const mine=r.players?.[i],me=mine?.unreported?null:mine,win=r.players?.find(p=>p.finish)
  const gap=me?raceGap(r,now):null
- const label=now<r.start?'Start am '+short(r.start):win?(win.me?'Du hast gewonnen!':'Sieg für '+esc(win.nickname)):now>r.end?'Rennen beendet':me?remaining((r.target-me.distance)/1000):'Bis '+short(r.end)
+ const label=now<r.start?'Start am '+short(r.start):win?(r.players.length===1?'Ziel erreicht':win.me?'Du hast gewonnen!':'Sieg für '+esc(win.nickname)):r.graceUntil>Date.now()?'Endstand vorläufig':now>r.end?'Rennen beendet':mine?.unreported?'Noch nicht synchronisiert':me?remaining((r.target-me.distance)/1000):'Bis '+short(r.end)
  const lead=gap?(gap.distance?len(gap.distance)+(gap.ahead?' vor ':' hinter '):'Gleichauf mit ')+esc(gap.name):''
- return `<div class="race-tile ${win?'finish':''}"><div class="race-badge">${I(win?'trophy':'users-round',16)} ${me?'Platz '+(i+1)+' von '+r.players.length:'Gruppenrennen'}</div>
- <strong>${r.kind==='week'?'Wochen&shy;challenge':r.kind==='month'?'Monats&shy;challenge':esc(r.name)}</strong>${r.repeat?`<span class="race-loop">${I('refresh-cw',14)} ${r.pending?'Wiederholung bestätigen':r.cadence}</span>`:''}<span>${label}</span>${lead?'<span>'+lead+'</span>':''}
- <div class="race-foot"><b>${me?len(me.distance/1000)+' / ':''}${len(r.target/1000)}</b>${me?progress(me.distance,r.target):''}</div></div>`
+ return {me,win,label,lead,rank:me?'Platz '+(i+1)+' von '+r.players.filter(p=>!p.unreported).length:''}
+}
+const raceType=kind=>kind==='week'?'week':kind==='month'?'month':'custom'
+const scheduledTitle=kind=>kind==='week'?'Wochenchallenge':'Monatschallenge'
+const dateCaption=(s,e)=>short(s)+' – '+short(e)
+const periodBadge=(kind,start)=>{
+ const label=challengePeriodLabel(kind,start)
+ return label?`<span class="race-period-badge">${label}</span>`:''
+}
+function compactRace(r,illustrated=false,detail=false){
+ const {me,win,label,lead,rank}=raceFacts(r),type=raceType(r.kind)
+ const name=type==='custom'?r.name:scheduledTitle(type)
+ const tag=periodBadge(type,r.start)||'Eigenes Rennen'
+ const tagName=detail?'section':'button', attrs=detail?'aria-label="Rundenübersicht"':`type="button" data-a="race:${r.id}" title="${esc(name)}"`
+ return `<${tagName} ${attrs} class="compact-race ${type}${illustrated?' illustrated-race':''}${detail?' race-detail-summary':''}">
+ <span class="race-thumb" aria-hidden="true"></span>
+ <span class="race-lines"><span class="race-kicker"><span>${tag}</span><span class="race-kicker-rank"><span>${rank||'–'}</span>${illustrated&&!detail?I('chevron-right',14):''}</span></span>
+ <strong>${esc(name)}</strong><small>${dateCaption(r.start,r.end)}${r.repeat?I('refresh-cw',13):''}</small>
+ <span class="race-state">${win?I(r.players.length===1?'circle-check':'trophy',15):''}<span>${lead||label}</span></span>
+ <span class="race-metric">${me?len(me.distance/1000)+' / ':''}${len(r.target/1000)}</span>
+ ${progress(me?.distance||0,r.target,'span')}</span>
+ ${detail||illustrated?'':I('chevron-right',18)}</${tagName}>`
+}
+const forecastDate=new Intl.DateTimeFormat('de-AT',{timeZone:'UTC',weekday:'short',day:'numeric',month:'numeric'})
+function personalEstimate(estimate){
+ const date=estimate.date?forecastDate.format(new Date(estimate.date)):''
+ switch(estimate.state){
+  case 'reached':return 'Erreicht '+(estimate.date===now?'heute':'am '+date)
+  case 'expected':return estimate.date===now?'Voraussichtlich heute':'Voraussichtlich '+date
+  case 'after':return date?'Bei diesem Tempo erst '+date+' · nach Zielende':'Beim aktuellen Tempo nicht bis Zielende'
+  default:return 'Noch keine Prognose'
+ }
 }
 function challenge(){
- const fixed=(kind,title,s,e,g)=>{
-  const walked=km(sum(rows,s,e).steps,stride()),pct=Math.min(100,Math.floor(walked/g*100))
-  return `<section class="quest ${kind}">
-   <div class="quest-art"><div class="race-badge">${I(walked>=g?'circle-check':kind==='week'?'footprints':'mountain',16)} ${title}</div>
-   <div class="quest-distance">${num(walked)}<span> / ${g} km</span></div>
-   <span>${short(s)} – ${short(e)}</span></div>
-   <div class="quest-progress"><div class="between"><strong>${walked>=g?I('medal',17)+' Geschafft!':remaining(g-walked)}</strong><b>${pct} %</b></div>${progress(walked,g)}
-   <div class="between"><small>${esc(earthPercent(walked))} Erdumfang</small>${btn('fixed:'+kind,'user-plus','Einladen','text')}</div></div></section>`
+ const {active,past}=challengeLists(data.races,activity,now), stepPace=personalPace(rows,now)
+ const fixed=(kind,s,e)=>{
+  const walked=sum(rows,s,e).steps,g=personalGoal(kind,opts.personalGoals,stride())
+  const pct=Math.min(100,Math.floor(walked/g*100)),estimate=personalForecast(rows,s,e,g,now,stepPace)
+  return `<section class="personal-quest ${kind}">
+   <div class="personal-hero"><div class="personal-hero-copy"><div class="personal-hero-heading"><strong>${I(kind==='week'?'footprints':'mountain',18)} ${kind==='week'?'Wochenziel':'Monatsziel'}</strong>${periodBadge(kind,s)}</div>
+    <small>${dateCaption(s,e)}</small><b class="personal-steps">${int(walked)}</b><small>von ${int(g)} Schritten</small></div><div class="personal-hero-art" aria-hidden="true"></div></div>
+   <div class="personal-foot"><div class="between"><strong>${walked>=g?I('circle-check',16)+' Geschafft!':'Noch '+int(g-walked)+' Schritte'}</strong><b>${pct} %</b></div>
+    ${progress(walked,g)}
+    <div class="personal-forecast ${estimate.state}">${I(estimate.state==='reached'?'circle-check':'clock',15)}<span>${personalEstimate(estimate)}</span></div>
+    <div class="between"><small>${len(km(walked,stride()))} / ${len(km(g,stride()))}</small>${btn('personalGoal:'+kind,'pencil','Ziel ändern','text')}</div></div></section>`
  }
- const races=Object.entries(data.races).filter(([id,[r]])=>r).sort((a,b)=>b[1][1]-a[1][1])
+ const archiveOpen=$('#pastChallenges')?.open
  return `<div class="title">Challenges ${ico('raceRefresh','refresh-cw','Rangliste aktualisieren')}</div>
- <section class="create-race"><div><strong>Gemeinsam ins Ziel</strong><span>Starte ein Rennen mit Freunden.</span></div>
+ <section class="race-actions"><div><strong>Gemeinsam ins Ziel</strong><small>Starte ein Rennen mit Freunden.</small></div>
  <div class="duo">${btn('create','plus','Erstellen','primary')}${btn('join','link','Beitreten','secondary')}</div></section>
- ${races.length?'<h3>Deine Rennen</h3>'+races.map(([id,[r]])=>`<button class="race-open" data-a="race:${id}">${raceSummary(activity[id]||{...r,players:[]})}${I('chevron-right',20)}</button>`).join(''):''}
- <h3>Deine Ziele</h3>${demoMode?'<p class="note">Vorschau mit Beispieldaten. In Rennen zählen nur deine eigenen Schritte.</p>':''}
- ${fixed('week','Wochenchallenge',...week(now),35)}${fixed('month','Monatschallenge',...range(now,1),150)}
- <p class="note">Die Woche startet am Montag, der Monat am Ersten. Mit „Einladen“ kannst du die nächste Runde automatisch mit derselben Gruppe starten.</p>`
+ ${active.length||past.length?`<h3>Gemeinsame Rennen</h3>${active.map(r=>compactRace(r,true)).join('')}` : ''}
+ ${past.length?`<details class="past-challenges" id="pastChallenges" ${archiveOpen?'open':''}>
+ <summary>Abgeschlossene Rennen <span>${past.length}</span></summary>
+ <div>${past.map(r=>compactRace(r)).join('')}</div></details>`:''}
+ <h3>Persönliche Ziele</h3>${demoMode?'<p class="note">Vorschau mit Beispieldaten. In Rennen zählen nur deine eigenen Schritte.</p>':''}
+ ${fixed('week',...week(now))}${fixed('month',...range(now,1))}
+ <p class="note">${stepPace.daily>0?'Prognose: Ø '+int(stepPace.daily)+' Schritte pro Tag aus erfassten, abgeschlossenen Tagen der letzten 30 Tage.':'Für eine Prognose braucht es mindestens drei erfasste, abgeschlossene Tage der letzten 30 Tage und einen positiven Schrittdurchschnitt.'} Fehlende Tage zählen nicht.</p>`
+}
+async function openScheduledRace(kind){
+ const [start,end]=kind==='week'?week(now):range(now,1)
+ let list=challengeLists(data.races,activity,now)
+ if(list.past.some(r=>needsRoundCheck(r,kind,now))){
+  await refreshRaces(false)
+  list=challengeLists(data.races,activity,now)
+ }
+ const matches=matchingRaces(list.active,kind,start,end)
+ if(!matches.length)return createRace(kind)
+ if(matches.length===1)return raceDetails(matches[0].id)
+ show(scheduledTitle(kind),'<p>Welches gemeinsame Rennen möchtest du öffnen?</p><div class="list">'+
+  matches.map(r=>line('race:'+r.id,'users-round',esc(r.players.filter(p=>!p.me).map(p=>p.nickname).join(', ')||'Nur du'),dateCaption(r.start,r.end))).join('')+'</div>')
+}
+
+function chooseRace(){
+ show('Gemeinsames Rennen',`<div class="list">
+ ${line('raceKind:week','footprints','Wochenchallenge','35 km · Montag bis Sonntag')}
+ ${line('raceKind:month','calendar-days','Monatschallenge','150 km · Kalendermonat')}
+ ${line('raceKind:custom','flag','Eigenes Rennen','Name, Distanz und Zeitraum selbst wählen')}
+ </div><p class="note">Falls du für diesen Zeitraum schon ein Rennen hast, öffnet sich die Rangliste. Lade Freunde dort direkt ein.</p>`)
+}
+function editPersonalGoal(kind){
+ if(!isPersonalPeriod(kind))return
+ const title=kind==='week'?'Wochenziel':'Monatsziel'
+ show(title+' ändern',form('personalGoalForm',`<input type="hidden" name="kind" value="${kind}">
+ ${input('steps','Dein Schrittziel',personalGoal(kind,opts.personalGoals,stride()),'type="number" inputmode="numeric" min="1" max="'+MAX_PERSONAL_GOAL+'" step="1" required')}
+ <div class="duo">${btn('goalDown','minus','1.000 weniger','secondary')}${btn('goalUp','plus','1.000 mehr','secondary')}</div>
+ <p class="note">Das Ziel gilt ab sofort und wiederholt sich ${kind==='week'?'jede Woche':'jeden Monat'}. Es bleibt auf diesem Gerät. Erfasste Schritte und gemeinsame Rennen ändern sich nicht.</p>`))
 }
 
 const displayDate=value=>valid(value)?short(value):'TT.MM.JJJJ'
@@ -630,7 +760,7 @@ function themeSettings(){
  <p>Im Automatikmodus beginnt der Tag um 7 Uhr und die Nacht um 19 Uhr Wiener Zeit. Tippe auf Tag oder Nacht, um das Motiv zu wechseln.</p>${btn('settings',null,'Fertig','primary')}`)
 }
 function layers(){
- show('Kartendarstellung',`${check('allRings','Alle drei Kreise einblenden',opts.show)}<p class="note">Der gewählte Zeitraum bestimmt den Zoom. Größere Kreise liegen oft außerhalb des Ausschnitts. Kleinere können unter dem Haus verschwinden.</p>
+ show('Kartendarstellung',`${check('allRings','Tag, Monat und Jahr gemeinsam einblenden',opts.show)}<p class="note">Der gewählte Zeitraum bestimmt den Zoom. Größere Kreise liegen oft außerhalb des Ausschnitts. Kleinere können unter dem Haus verschwinden.</p>
  ${check('online','Weitere Kartendetails online laden',opts.online)}
  <p class="note">Für weitere Ausschnitte erhält OpenFreeMap die angeforderten Kartenkacheln und deine IP-Adresse. Ohne Online-Karte bleibt die lokale Übersicht verfügbar.</p>
  ${btn('theme','palette','Design & Tageszeit','secondary')}${btn('close',null,'Fertig','primary')}`)
@@ -639,7 +769,7 @@ function showGoal(g=activeGoal){
  if(!g)return badges()
  plan=g
  show(esc(g.name),`<p class="note">${esc(g.country)} · ${len(g.d)} Luftlinie von ${esc(opts.homeName)}</p>
- <div class="banner">${postcard(g)}<span>${datefmt(date,u)}</span><strong>${remaining(g.d-focus)}</strong><span>${len(focus)} geschafft</span>${progress(focus,g.d)}</div>
+ <div class="banner">${postcard(g)}<span>${periodLabel()}</span><strong>${remaining(g.d-focus)}</strong><span>${len(focus)} geschafft</span>${progress(focus,g.d)}</div>
  ${milestoneDetail(g)}
  ${g.d>focus?'<p>Für dieses Ziel fehlen noch rund '+int(Math.ceil((g.d-focus)*100000/stride()))+' Schritte.</p>':''}
  ${btn('viewGoal','map-pin','Auf der Karte ansehen','primary')}
@@ -826,7 +956,7 @@ function placeSearch(route=false){
 
 let proposed='',queuedInvite='',joiningSeries=false,pairParts,confirmed=null
 const nickname=()=>input('nick','Dein Anzeigename',opts.nick||'','required maxlength="24" autocomplete="nickname" placeholder="Spitzname"')
-const fair=`<p class="note">Die Gruppe sieht deinen Anzeigenamen und die Gesamtstrecke im Zeitraum. Es zählen alle erfassten Werte ab dem Starttag, auch manuelle Eingaben. Wer das Ziel zuerst an den Server meldet, gewinnt. Zeiten nach Wiener Ortszeit.</p>`
+const fair=`<p class="note">Die Gruppe sieht deinen Anzeigenamen, die Gesamtstrecke und bis zu welchem Tag Daten vorliegen. Es zählen auch manuell erfasste Schritte. Nur der erste Zieleinlauf, der während der Runde gemeldet wird, gewinnt. Bis 48 Stunden nach Rundenende kann sich die Enddistanz noch ändern.</p>`
 function createRace(kind){
  viewRace=''
  proposed=kind
@@ -835,7 +965,7 @@ function createRace(kind){
  const fields=custom?input('name','Name der Challenge','','required maxlength="52" placeholder="Unser Wettlauf nach Graz"')+input('target','Ziel in km','50','required type="number" step="0.1" min="0.1" max="20000"')+`<div class="duo">${input('start','Beginn',now,'type="date" min="'+now+'" required')}${input('end','Ende',shift(now,13),'type="date" min="'+now+'" required')}</div>`:`<p>${w?35:150} km · ${short(a)} – ${short(b)}</p>`
  const repeat=`<div class="repeat-panel">${check('repeatRace','Automatisch wiederholen',false)}
  <small id="repeatHint"></small></div>`
- show(custom?'Neue Challenge':w?'Wochenchallenge':'Monatschallenge',form('createRace',fields+repeat+nickname()+fair,'Rennen erstellen'))
+ show(custom?'Neue Challenge':'Gemeinsame '+scheduledTitle(kind),form('createRace',fields+repeat+nickname()+fair,'Rennen erstellen'))
  repeatHint()
 }
 function repeatHint(){
@@ -856,21 +986,34 @@ async function previewInvite(invite){
 async function getRace(id,op='score'){
  const r=data.races[id]?.[0];if(!r)throw Error('Kein Zugang zu diesem Rennen.')
  const access={id,token:r.token}
+ const report=round=>raceReport(byDay(data.days),round,stride(),now)
  const score=round=>{
-  const distance=Math.round(km(sum(byDay(data.days),round.start,round.end).steps,stride())*1000)
-  return api('score',{...access,roundStart:round.start,distance})
+  const value=report(round)
+  return value?api('score',{...access,roundStart:round.start,...value}):api('status',access)
  }
  const known=activity[id]||r
  const active=period=>period.start<=now&&now<=period.end
  let res=op==='score'?(active(known)?await score(known):await api('status',access)):await api(op,access)
  // On rollover the server selects the range before we send any new total.
  if((op==='score'&&res.start!==known.start||op==='repeat'||op==='continue')&&active(res))res=await score(res)
+ if(op==='score'){
+  let updateDisplayed=false
+  for(const round of res.graceRounds||[]){
+   const value=report(round)
+   if(!value||round.through>value.through||round.through===value.through&&round.distance===value.distance)continue
+   try{
+    await api('lateScore',{...access,roundStart:round.start,...value})
+    updateDisplayed=true
+   }catch(e){if(e.status!==409)throw e} // Deadline may expire between requests.
+  }
+  if(updateDisplayed)res=await api('status',access)
+ }
  if(op!=='leave'&&data.races[id]?.[0]?.token===r.token)activity[id]=res
  return res
 }
 async function refreshRaces(quiet=true){
  if(refreshJob)return refreshJob
- const ids=Object.keys(data.races).filter(id=>data.races[id][0]&&(tab===2||!activity[id]||activity[id].repeat||activity[id].end>=now))
+ const ids=Object.keys(data.races).filter(id=>data.races[id][0]&&(tab===2||!activity[id]||activity[id].repeat||activity[id].end>=now||lateRoundOpen(activity[id].end,now,Date.now())))
  if(!ids.length)return
  refreshJob=(async()=>{
   for(const id of ids){
@@ -888,8 +1031,20 @@ async function raceDetails(id){
  const r=await getRace(id)
  raceCard(r)
 }
+const raceTime=ms=>new Intl.DateTimeFormat('de-AT',{timeZone:'Europe/Vienna',dateStyle:'short',timeStyle:'short'}).format(ms)
+function graceNotice(r){
+ return r.graceUntil>Date.now()?`<p class="race-grace note"><strong>Vorläufiger Endstand</strong><small>Enddistanzen können bis ${raceTime(r.graceUntil)} Uhr (Wien) nachgetragen werden. Der Sieg ändert sich dadurch nicht.</small></p>`:''
+}
 function raceRanking(r){
- return `<div class="list podium">${r.players.map((p,i)=>`<div class="rank ${p.me?'my-row':''}"><span>${i+1}</span><span>${esc(p.nickname)}${p.me?' (du)':''}${progress(p.distance,r.target)}<small>${p.unreported?'Noch kein Stand':p.finish?'Im Ziel · '+when(p.finish):Math.floor(p.distance/r.target*100)+' %'}</small></span><b>${p.unreported?'–':len(p.distance/1000)}</b></div>`).join('')}</div>`
+ return `<div class="race-standings">${r.players.map((p,i)=>{
+  const updated=p.through?'Daten bis '+short(p.through):''
+  const state=p.unreported?'Noch nicht synchronisiert':p.finish?'Im Ziel · '+raceTime(p.finish):Math.floor(p.distance/r.target*100)+' %'
+  return `<div class="race-standing ${p.me?'my-row':''}"><span class="race-position ${!p.unreported&&i<3?'position-'+(i+1):''}">${p.unreported?'–':i+1}</span>
+   <div class="race-person"><strong>${esc(p.nickname)}${p.me?' <span class="race-me">(du)</span>':''}</strong>
+   <small>${state}${updated?' · '+updated:''}</small></div>
+   <b>${p.unreported?'–':len(p.distance/1000)}</b>
+   ${p.unreported?'':progress(p.distance,r.target)}</div>`
+ }).join('')}</div>`
 }
 function repeatControl(r){
  if(r.pending)return `<div class="repeat-panel"><strong>${I('refresh-cw',17)} ${r.cadence} weitermachen?</strong>
@@ -904,25 +1059,27 @@ function repeatControl(r){
 function raceCard(r){
  viewRace=r.id
  const win=r.players.find(p=>p.finish)
- show('Rennen',`${raceSummary(r)}<p class="note">${short(r.start)} – ${short(r.end)}${win?' · Zieleinlauf am '+when(win.finish):now>r.end?' · Niemand hat das Ziel erreicht.':''}</p>
+ const lastOpen=r.graceRounds?.some(round=>round.start===r.previous)
+ show('Rennübersicht',`<div class="race-details ${raceType(r.kind)}">${compactRace(r,true,true)}${graceNotice(r)}
+ ${!win&&now>r.end?`<p class="note">Niemand hat das Ziel während der Runde gemeldet.</p>`:''}
  ${r.pending?repeatControl(r):''}
- <div class="between"><strong>Rangliste</strong>${ico('race:'+r.id,'refresh-cw','Aktualisieren')}</div>
+ <div class="between race-standing-head"><strong>Rangliste</strong>${ico('race:'+r.id,'refresh-cw','Aktualisieren')}</div>
  ${raceRanking(r)}
- ${r.previous?btn('past:'+r.previous,'history','Frühere Runden','secondary full'):''}
+ ${r.previous?btn('past:'+r.previous,'history',lastOpen?'Vorige Runde · vorläufig':'Frühere Runden','secondary full'):''}
  ${r.pending?'':repeatControl(r)}
  ${r.owner?btn('invite:'+r.id,'user-plus','Freunde einladen','primary full'):''}
- <p class="note">Dein Stand wird bei geöffnetem fort.schritt und beim Einlesen neuer Daten aktualisiert. Der Zeitpunkt der ersten gemeldeten Zielerreichung zählt.</p>
- ${btn('leave:'+r.id,null,r.owner?'Challenge löschen':'Challenge verlassen','text')}`)
+ <p class="note">Dein Stand wird beim Öffnen und beim Einlesen neuer Daten aktualisiert. Gewinnen kann nur, wer das Ziel während der Runde meldet.</p>
+ ${btn('leave:'+r.id,null,r.owner?'Challenge löschen':'Challenge verlassen','text')}</div>`)
 }
 async function pastRound(id,roundStart){
  const r=await api('history',{id,roundStart,token:data.races[id][0].token})
  viewRace=''
- show('Frühere Runden',`<div class="between round-nav">
+ show('Frühere Runden',`<div class="race-details ${raceType(r.kind)}"><div class="between round-nav">
  ${ico('olderRound:'+r.previous,'chevron-left','Vorherige Runde','navbtn',r.previous?'':'disabled')}
- <strong>${short(r.start)} – ${short(r.end)}</strong>
+ <strong>Runde wählen</strong>
  ${ico('olderRound:'+r.next,'chevron-right','Nächste Runde','navbtn',r.next?'':'disabled')}</div>
- ${raceSummary(r)}${raceRanking(r)}
- ${btn('race:'+id,'refresh-cw','Zur aktuellen Runde','secondary full')}`)
+ ${compactRace(r,true,true)}${graceNotice(r)}${raceRanking(r)}
+ ${btn('race:'+id,'refresh-cw','Zur aktuellen Runde','secondary full')}</div>`)
  $('#dialogBody').dataset.history=id
 }
 function changeRepeat(id,op){
@@ -993,7 +1150,7 @@ function ask(title,desc,yes,fn,destructive=true){
  show(title,`<p>${desc}</p><div class="buttons">${btn('close',null,'Abbrechen','secondary')}${btn('confirmed',null,yes,destructive?'danger':'primary')}</div>`)
 }
 function go(t){
- close();tab=t;draft=homeDraft=null;mini=expanded=false
+ close();tab=t;draft=homeDraft=null;mini=expanded=false;spaceView=false;cosmosZoom=null
  if(mode==='route'&&!journey())mode='circle'
  if(opts.travelMode!==mode){opts.travelMode=mode;settings()}
  render(true);if(tab===2)refreshRaces()
@@ -1008,6 +1165,12 @@ async function submit(id,v){
  if(id==='manual'){
   const steps=parseSteps(JSON.stringify({[v.date]:n(v.steps)}),now)
   data.days[v.date]=[steps[v.date],Date.now()];opts.blank=true;date=v.date;close();changed();toast('Tageswert gespeichert')
+ }
+ if(id==='personalGoalForm'){
+  const steps=n(v.steps)
+  if(!isPersonalPeriod(v.kind)||!isPersonalGoal(steps))throw Error('Bitte gib eine gültige Schrittzahl ein.')
+  opts.personalGoals={...opts.personalGoals,[v.kind]:steps}
+  settings();close();render();toast('Schrittziel gespeichert');return
  }
  if(id==='profile'){
   prefset('stride',n(v.stride));prefset('goal',n(v.goal));close();changed()
@@ -1049,6 +1212,7 @@ async function action(key,arg,el){
  }
  switch(key){
   case 'close':close();break
+  case 'applyPwaUpdate':if(draft||homeDraft)toast('Bitte beende zuerst deine Kartenbearbeitung.');else location.reload();break
   case 'confirmed':close();await confirmed();break
   case 'share-app':
    if(await shareApp()==='fallback')
@@ -1068,7 +1232,10 @@ async function action(key,arg,el){
   case 'allJson':downloadSteps('2000-01-01',now);break
   case 'tab':go(+arg);break
   case 'goals':go(1);break
-  case 'unit':u=+arg;render(true,true);break
+  case 'unit':u=+arg;spaceView=false;cosmosZoom=null;render(true,true);break
+  case 'spaceView':if(canCosmos()){spaceView=arg==='space';cosmosZoom=null;render(true,true)}break
+  case 'cosmosZoom':if(inCosmos()){let m=cosmos();cosmosZoom=Math.max(m.autoStage,Math.min(2,m.stage+(arg==='out'?1:-1)));if(cosmosZoom===m.autoStage)cosmosZoom=null;render(false)}break
+  case 'cosmosDetail':if(inCosmos())cosmosDetail();break
   case 'bar':date=arg;u=u===2?1:0;render(true,true);break
   case 'record':
    date=arg;u=statsUnit
@@ -1118,6 +1285,12 @@ async function action(key,arg,el){
   case 'reset':if(dev)throw Error('Trenne dieses Gerät vor dem Zurücksetzen unter „Geräte verbinden“.');if(Object.values(data.races).some(([r])=>r))throw Error('Verlasse oder lösche zuerst deine Challenges, damit du den Zugriff nicht verlierst.');ask('Lokal zurücksetzen?','Alle lokalen Einstellungen, Schritte und Strecken gehen verloren.','Zurücksetzen',()=>{for(const k of Object.keys(localStorage))if(k.startsWith('fort.'))localStorage.removeItem(k);location.reload()});break
   case 'earth':earthDetail();break
   case 'stats':statsUnit=+arg;resetStats();render();break
+  case 'annual':if(statsYear==='all')annualYear=arg;else statsYear=arg;statsUnit=2;resetStats();render();break
+  case 'mapTotal':{
+   const years=recordedYears(rows,now)
+   const selected=selectedYear(years)
+   mode='circle';highlighted=null;u=statsUnit===2?2:3;date=u===2?selected?.last||now:now;go(0);break
+  }
   case 'statsInfo':statsInfo();break
   case 'sample':selectedSample=arg;render();break
   case 'plot':statsPage+=arg==='older'?1:-1;selectedSample='';render();break
@@ -1159,8 +1332,15 @@ async function action(key,arg,el){
   case 'addPlace':placeSearch(true);break
   case 'cancel':go(0);break
   case 'nameRoute':saveRouteDialog();break
-  case 'create':createRace('custom');break
-  case 'fixed':createRace(arg);break
+  case 'create':chooseRace();break
+  case 'raceKind':if(arg==='custom')createRace(arg);else if(isPersonalPeriod(arg))await openScheduledRace(arg);break
+  case 'personalGoal':editPersonalGoal(arg);break
+  case 'goalDown':case 'goalUp':{
+   const field=$('#personalGoalForm [name=steps]')
+   if(field){const value=field.valueAsNumber,base=Number.isSafeInteger(value)?value:0
+    field.value=Math.max(1,Math.min(MAX_PERSONAL_GOAL,base+(key==='goalUp'?1000:-1000)))}
+   break
+  }
   case 'join':show('Challenge beitreten',form('checkInvite',input('link','Einladungslink oder Code','','required autocomplete="off"'),'Einladung prüfen'));break
   case 'raceRefresh':await refreshRaces(false);toast('Rangliste aktualisiert.');break
   case 'race':await raceDetails(arg);break
@@ -1216,7 +1396,7 @@ document.addEventListener('change',async e=>{
   if(valid(el.value)&&el.value<=now){earthDetail(el.value);$('#earthDate').focus({preventScroll:true})}
   else el.value=el.defaultValue
  }
- if(el.id==='year'){statsYear=el.value;resetStats();render(true)}
+ if(el.id==='year'){statsYear=el.value;annualYear='';resetStats();render(true)}
  if(el.id==='auto'){opts.auto=el.checked;settings();if(dev&&opts.auto)sync().catch(error)}
  if(el.id==='online'||el.id==='allRings'){opts[el.id==='online'?'online':'show']=el.checked;settings();render()}
  if(el.name==='date'&&$('#manual'))$('[name=steps]').value=data.days[el.value]?.[0]??''
@@ -1239,7 +1419,7 @@ $('#grip').onpointerup=e=>{
 }
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e})
 let resize
-window.addEventListener('resize',()=>{clearTimeout(resize);resize=setTimeout(()=>{if(!modal.open){render(true);map.resize()}},130)})
+window.addEventListener('resize',()=>{clearTimeout(resize);resize=setTimeout(()=>{if(!modal.open){render(true);if(!inCosmos())map.resize()}},130)})
 async function links(){
  const hash=location.hash.slice(1);if(!hash)return
  history.replaceState(null,'',location.pathname)
@@ -1273,9 +1453,25 @@ function update(){
  theme();if(old!==today()){if(date===old)date=today();render(true)}else if(dim!==night){render();if(modal.open&&$('[data-a="light:auto"]'))themeSettings()}
  if(!navigator.onLine)return
  if(dev&&opts.auto&&Date.now()-lastSync>30000)sync().catch(()=>{})
- if(tab===2||viewRace||Object.values(data.races).some(([r])=>r&&(!activity[r.id]||activity[r.id].repeat&&!activity[r.id].pending&&activity[r.id].end<now)))refreshRaces()
+ if(tab===2||viewRace||Object.values(data.races).some(([r])=>r&&(!activity[r.id]||activity[r.id].repeat&&!activity[r.id].pending&&activity[r.id].end<now||lateRoundOpen(activity[r.id].end,now,Date.now()))))refreshRaces()
 }
 setInterval(update,30000);document.addEventListener('visibilitychange',update)
 render(true);links().catch(error);update()
-if(location.protocol==='https:'&&'serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>toast('Offline-Modus konnte nicht aktiviert werden.'))
+if(location.protocol==='https:'&&navigator.serviceWorker){
+ const sw=navigator.serviceWorker
+ let hasController=!!sw.controller,lastCheck=0
+ sw.addEventListener('controllerchange',()=>{
+  if(hasController&&!document.hidden)$('#pwaUpdate').hidden=false
+  else if(hasController)document.addEventListener('visibilitychange',()=>{
+   if(!document.hidden)$('#pwaUpdate').hidden=false
+  },{once:true})
+  hasController=!!sw.controller
+ })
+ sw.register('/sw.js',{updateViaCache:'none'}).then(reg=>{
+  document.addEventListener('visibilitychange',()=>{
+   if(document.hidden||!navigator.onLine||Date.now()-lastCheck<60000)return
+   lastCheck=Date.now();reg.update().catch(()=>{})
+  })
+ }).catch(()=>toast('Offline-Modus konnte nicht aktiviert werden.'))
+}
 

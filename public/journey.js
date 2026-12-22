@@ -53,9 +53,10 @@ export function restoreStop(route,removed){
 }
 
 export function raceGap(r,today){
- const i=r.players.findIndex(p=>p.me)
- if(i<0||r.players.length<2||today<r.start||today>r.end)return null
- const me=r.players[i],other=r.players[i?i-1:1]
+ const players=r.players.filter(p=>!p.unreported)
+ const i=players.findIndex(p=>p.me)
+ if(i<0||players.length<2||today<r.start||today>r.end)return null
+ const me=players[i],other=players[i?i-1:1]
  if(me.finish||other.finish)return null
  return {distance:Math.abs(me.distance-other.distance)/1000,ahead:i===0,name:other.nickname}
 }
