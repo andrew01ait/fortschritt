@@ -49,7 +49,7 @@ export function makeMap(host,act){
  function drawWorld(w,h,c){
   const {home,km,show,goal,accent}=state,distance=km[3]
   const mobile=matchMedia('(max-width:760px)').matches
-  const f=worldCircleFrame(w,h,state.offset,mobile,distance)
+  const f=worldCircleFrame(w,h,state.offset,mobile,distance,state.cosmosSwitch?48:0)
   const homeEl=marker('homePin'),goalEl=marker('flagPin'),kmEl=marker('kmPin')
   for(const el of [homeEl,goalEl,kmEl])el.hidden=true
   marker('approx').hidden=true

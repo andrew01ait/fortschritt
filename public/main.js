@@ -13,6 +13,7 @@ import {repeatLabel,raceReport,lateRoundOpen} from './rounds.js'
 import {challengeLists,matchingRaces,needsRoundCheck,personalGoal,isPersonalPeriod,isPersonalGoal,MAX_PERSONAL_GOAL,personalPace,personalForecast,challengePeriodLabel} from './challenge-cards.js'
 import {connectChannel,connectIntent} from './connect.js'
 import {APP_SHARE_URL,shareApp} from './share-app.js'
+import {SPACE_MILESTONES,cosmosAvailable,cosmosProgress,cosmosArrival,cosmosArtwork} from './cosmos.js'
 const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)]
 const esc=s=>String(s??'').replace(/[<>"'&]/g,x=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[x]))
 const I=(k,s=20)=>`<svg class="icon" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[k]||icons.info}</svg>`
@@ -36,7 +37,10 @@ const write=(k,v)=>localStorage.setItem('fort.'+k,JSON.stringify(v))
 let data=read('data',{days:{},prefs:{},races:{}})
 const opts={home:DEFAULT,homeName:'Wien',theme:'city',light:'auto',online:true,show:true,auto:true,routes:[],routeId:0,deviceName:/Android|iPhone/i.test(navigator.userAgent)?'Smartphone':'Computer',extra:[],pin:{},...read('options',{})}
 let now=today(),date=now,u=1,tab=0,mode='circle',draft=null,homeDraft=null,expanded=false,mini=false,statsUnit=0,statsYear='all',statsDir=1,viewList='next'
-let highlighted=null,selectedStop=null,globe,road,removed=[],pace
+let highlighted=null,selectedStop=null,globe,road,removed=[],pace,spaceView=false,lastCosmosStage=null,cosmosZoom=null
+const canCosmos=()=>cosmosAvailable(tab,mode,u,!!(draft||homeDraft))
+const inCosmos=()=>canCosmos()&&spaceView
+const cosmos=()=>cosmosProgress(globe.total.distance,pace,cosmosZoom)
 if(opts.travelMode==='route'&&opts.routes.length)mode='route'
 let dev=read('device',null),deviceList=[],pending=null,activity={},night=false,plan,installEvent=null,goalList=[],rows,steps,distances,demoMode,focus,earned,activeGoal
 let syncJob,refreshJob,toastTimer,cityData=[],codeURL='',viewRace='',lastSync=read('lastSync',0)
@@ -100,10 +104,10 @@ function calculate(){
 $('#root').innerHTML=`<header><button class="brand" data-a="tab:0" aria-label="fort.schritt – Karte"><img src="/icon.svg" width="42" height="42" alt=""><svg viewBox="0 0 2052 498" aria-hidden="true"><use href="/wordmark.svg#wordmark"></use></svg></button>
 <nav id="tabs" aria-label="Hauptnavigation">${names.map((n,i)=>btn('tab:'+i,ics[i],`<span>${n}</span>`)).join('')}</nav>
 <div class="account"><button id="source" data-a="source" aria-label="Datenquelle und Import"></button>${ico('share-app','share-2','App teilen')}${ico('settings','settings','Einstellungen')}</div></header>
-<div id="space"><div id="map" aria-label="Interaktive Karte der zurückgelegten Distanz"></div>
+<div id="space"><div id="map" aria-label="Interaktive Karte der zurückgelegten Distanz"></div><section id="cosmos" aria-label="Weltraumvergleich" hidden></section>
 <div class="over">
 <div id="pins"><button id="homePin" data-a="home" hidden></button><button id="flagPin" data-a="goal" hidden></button><div id="kmPin" hidden></div></div>
-<div id="switch"></div>
+<div id="switch"></div><div id="cosmosTools" hidden></div>
 <div id="tools">${ico('layers','layers','Kartendarstellung','mapbtn')}<div class="zooms">${ico('plus','plus','Vergrößern','mapbtn')}${ico('minus','minus','Verkleinern','mapbtn')}</div>${ico('fit','locate-fixed','Karte zentrieren','mapbtn')}${ico('fitAll','expand','Ganze Strecke zeigen','mapbtn','hidden')}</div>
 <button id="sectionFocus" data-a="fit" title="Zum Zeitraum zurückkehren" hidden></button><div id="legend"></div>
 <div class="attribution"><span id="scale"></span><button data-a="credits"><span id="approx" hidden>Übersicht · </span><span class="standard-credit">OpenFreeMap · © OpenStreetMap</span><span class="world-credit">Weltübersicht · Natural Earth</span></button></div>
@@ -252,12 +256,40 @@ function coverage(){
  const s=steps[u],end=range(date,u)[1],n=sum({},range(date,u)[0],end>now?now:end).days
  return n>s.count&&s.count>0?`<small class="coverage">${s.count} von ${n} Tagen mit Daten</small>`:''
 }
+function cosmosEta(model){
+ if(model.days===null)return 'Noch keine Prognose'
+ const arrival=cosmosArrival(now,model.days)
+ if(model.days<=730&&arrival)return 'ca. '+short(arrival)
+ return arrival?'ca. '+arrival.slice(0,4):'ca. '+int(model.days/365.25)+' Jahre'
+}
+function cosmosCard(){
+ const m=cosmos(),next=m.next
+ if(!m.known)return `<button class="cosmos-card" data-a="cosmosDetail"><span><b>Dein Weltraumvergleich</b><small>Keine Tageswerte · Meilensteine ansehen</small></span>${I('chevron-right',17)}</button>`
+ if(m.finished)return `<button class="cosmos-card" data-a="cosmosDetail"><span><b>${I('trophy',17)} Alle Meilensteine erreicht!</b><small>Mindestens eine Astronomische Einheit</small></span>${I('chevron-right',17)}</button>`
+ return `<button class="cosmos-card" data-a="cosmosDetail" aria-label="Weltraum-Meilensteine ansehen"><span class="cosmos-card-main"><small>Nächster Meilenstein · ${esc(stagePercent(m.percent))}</small><b>${I(next.icon,17)} ${next.name}</b><span>${remaining(m.left)} · ${cosmosEta(m)}</span>${progress(m.walked,next.distance,'span')}</span>${I('chevron-right',17)}</button>`
+}
+function cosmosDetail(){
+ const m=cosmos(),achieved=new Set(m.reached.map(a=>a.id))
+ show('Deine Weltraumreise',`<p>Vergleich deiner insgesamt gegangenen Kilometer mit astronomischen Größen. Die Illustration nutzt einen gestauchten Maßstab und ist keine echte Flugbahn.</p>
+ <div class="cosmos-detail">${SPACE_MILESTONES.map(a=>`<div class="space-milestone ${achieved.has(a.id)?'reached':''}"><span class="space-symbol">${I(achieved.has(a.id)?'circle-check':a.icon,21)}</span><div><b>${a.name}</b><small>${a.detail}</small><small>${int(a.distance)} km${achieved.has(a.id)?' · Erreicht':m.known?' · '+esc(stagePercent(m.walked/a.distance*100)):''}</small>${m.known?progress(m.walked,a.distance):''}</div></div>`).join('')}</div>
+ <p class="note">${demoMode?'Beispieldaten. ':''}${m.known?'Deine Strecke: '+len(m.walked)+'. ':''}${m.next?'Nächstes Ziel: '+m.next.name+' · '+cosmosEta(m)+'. ':''}${paceLabel()}. Die Schätzung nutzt abgeschlossene Tage mit Daten; heute zählt nur zur Strecke. Je weiter das Ziel, desto unsicherer die Prognose.</p>
+ <p class="note">Quellen: <a href="https://www.jpl.nasa.gov/edu/resources/lesson-plan/modeling-the-earth-moon-system/" target="_blank" rel="noreferrer">NASA/JPL · Erde und Mond</a> · <a href="https://science.nasa.gov/moon/by-the-numbers/" target="_blank" rel="noreferrer">NASA · Größenvergleich</a> · <a href="https://www.esa.int/media/geostationary-orbit" target="_blank" rel="noreferrer">ESA · Satellitenhöhe</a> · <a href="https://cneos.jpl.nasa.gov/glossary/au.html" target="_blank" rel="noreferrer">NASA/JPL · AU</a></p>`)
+}
+function drawCosmos(){
+ const m=cosmos(),node=$('#cosmos'),changed=lastCosmosStage!==m.stage
+ lastCosmosStage=m.stage
+ const caption=m.known?(m.finished?'Jenseits der Sonnenentfernung':m.next?'Nächstes Ziel: '+m.next.name:''):'Noch keine eigenen Tageswerte'
+ $('#cosmosTools').innerHTML=ico('cosmosZoom:in','plus','Weltraum: näher heranzoomen','mapbtn',m.stage===m.autoStage?'disabled':'')+ico('cosmosZoom:out','minus','Weltraum: weiter hinauszoomen','mapbtn',m.stage===2?'disabled':'')
+ node.innerHTML=`<div class="cosmos-scene${changed?' enter':''}">${cosmosArtwork(m)}</div><div class="cosmos-label"><strong>${m.label}</strong><small>${demoMode?'Beispieldaten · ':''}${caption}</small></div><div class="cosmos-scale">Symbolischer, gestauchter Maßstab · keine Flugbahn</div>`
+ node.style.setProperty('--cosmos-panel',mob()?$('#panel').offsetHeight+'px':'0px')
+}
 function overview(){
  if(homeDraft)return `<div class="title">${I('house')} Zuhause festlegen</div><p>Tippe auf die Karte oder verschiebe das Haus.</p><div class="coords">${homeDraft.p.map(n=>n.toFixed(5)).join(' · ')}</div><div class="buttons">${btn('cancel',null,'Abbrechen','secondary')}${btn('saveHome','check','Übernehmen','primary')}</div>`
  if(draft)return `<div class="between editorBar"><strong>${draft.points.length} ${draft.points.length===1?'Wegpunkt':'Wegpunkte'} · ${len(splitRoute(draft.points,0).total)}</strong>
  <div class="title-tools">${ico('pointList','signpost-big','Wegpunkte bearbeiten','ico',draft.points.length?'':'disabled')}${ico('undoPoint','rotate-ccw','Letzten Punkt entfernen','ico',draft.points.length?'':'disabled')}</div></div>
  ${removed.length?btn('restorePoint','history','Punkt '+(removed.at(-1).index+1)+' wiederherstellen','text restore'):'<p class="edit-help">Karte antippen zum Hinzufügen. Nummer ziehen zum Verschieben oder antippen zum Entfernen.</p>'}
  <div class="buttons">${btn('cancel',null,'Abbrechen','secondary')}${btn('addPlace','search','Ort','secondary')}${btn('nameRoute','check','Fertig','primary')}</div>`
+ if(inCosmos())return `${periods()}${summary()}${cosmosCard()}${earthTeaser()}${!steps[u].count?btn('source','plus','Schritte hinzufügen','secondary full'):''}${metrics()}`
  return `${periods()}${summary()}${earthTeaser()}${coverage()}${road||u===3?'':'<div class="chartWrap">'+chart()+'</div>'}${!road&&u===3&&focus>=Math.PI*EARTH?'<p class="note">Mit dieser Strecke liegt jeder Ort der Erde innerhalb deines Luftlinienradius.</p>':''}${!steps[u].count&&!road?.beforeStart?btn('source','plus','Schritte hinzufügen','secondary full'):''}${mode==='circle'?nextGoal():routeCard()}${road&&road.report.parts.length?`<div class="route-breakdown"><h3>${u?'Beiträge nach '+bucketTitle():'Tagesbeitrag'}</h3>${partsList(road.report.parts.slice(0,3))}${road.report.parts.length>3?btn('contributions',null,'Alle Beiträge anzeigen','text'):''}</div>`:''}${metrics()}`
 }
 function drawMap(reset,animate){
@@ -271,7 +303,7 @@ function drawMap(reset,animate){
  $('#flagPin').innerHTML=`<span>${I(marked?.reached?'check':'flag',18)}</span><b><span>${esc(flag)}</span>${subtitle?'<small>'+subtitle+'</small>':''}</b>`
  $('#flagPin').classList.toggle('arrived',!!marked?.reached)
  const offset=mob()?$('#panel').offsetHeight:$('#panel').offsetWidth+24
- map.update({home:h,km:distances,unit:road&&tab===1?3:u,mode:homeDraft?'home':mode,preview:!!draft,route,parts:!draft&&road?road.report.parts:[],colors:palette[opts.theme],accent:accent(),night,online:opts.online,show:opts.show,offset,goal:marked?.p,goalName:flag},reset,animate)
+ map.update({home:h,km:distances,unit:road&&tab===1?3:u,mode:homeDraft?'home':mode,preview:!!draft,route,parts:!draft&&road?road.report.parts:[],colors:palette[opts.theme],accent:accent(),night,online:opts.online,show:opts.show,offset,cosmosSwitch:canCosmos(),goal:marked?.p,goalName:flag},reset,animate)
 }
 function render(reset=false,animate=false){
  calculate()
@@ -283,14 +315,19 @@ function render(reset=false,animate=false){
  $('#body').innerHTML=[overview,goals,challenge,statistics][tab]()
  if(!tab&&mode==='route'&&!draft&&!homeDraft)$('#panel').dataset.route='yes';else delete $('#panel').dataset.route
  $('#body').scrollTop=reset?0:was
- const showMap=tab===0
- document.body.className=(showMap?'onMap ':'')+(draft||homeDraft?'editing ':'')+(expanded?'expanded ':'')+(mini?'mini ':'')
- $('#switch').innerHTML=seg('mode',[['circle',I('circle-dot',17)+'Kreise'],['route',I('route',17)+'Strecke']],mode)
+ const showMap=tab===0,showCosmos=inCosmos()
+ document.body.className=(showMap?'onMap ':'')+(draft||homeDraft?'editing ':'')+(expanded?'expanded ':'')+(mini?'mini ':'')+(showCosmos?'cosmos-mode ':'')
+ $('#switch').innerHTML=seg('mode',[['circle',I('circle-dot',17)+'Kreise'],['route',I('route',17)+'Strecke']],mode)+(canCosmos()?`<div class="cosmos-switch">${seg('spaceView',[['earth',I('earth',16)+'Erde'],['space',I('moon',16)+'Weltraum']],showCosmos?'space':'earth')}</div>`:'')
+ $('#cosmos').hidden=!showCosmos
+ $('#cosmosTools').hidden=!showCosmos
+ $('#map').inert=showCosmos
+ $('#pins').inert=showCosmos
+ $('#tools').inert=showCosmos
  $('#legend').innerHTML=periodsList.map((a,i)=>`<button type="button" class="${u===i?'on':''}" data-a="unit:${i}" style="--sw:${i===3?'#087e90':palette[opts.theme][i]}"><i></i><span>${a}</span><b>${steps[i].count?len(distances[i]):'–'}</b></button>`).join('')
  $('[data-a="fitAll"]').hidden=!road||!!draft||u>=2
  $('#legend').hidden=mode!=='circle'||!!homeDraft
  $('#switch').hidden=!!draft||!!homeDraft
- if(!mob()||showMap)drawMap(reset,animate)
+ if(showCosmos)drawCosmos();else{lastCosmosStage=null;if(!mob()||showMap)drawMap(reset,animate)}
 }
 function arrivalLabel(g){
  if(!g.reached)return 'Erreicht'
@@ -1112,7 +1149,7 @@ function ask(title,desc,yes,fn,destructive=true){
  show(title,`<p>${desc}</p><div class="buttons">${btn('close',null,'Abbrechen','secondary')}${btn('confirmed',null,yes,destructive?'danger':'primary')}</div>`)
 }
 function go(t){
- close();tab=t;draft=homeDraft=null;mini=expanded=false
+ close();tab=t;draft=homeDraft=null;mini=expanded=false;spaceView=false;cosmosZoom=null
  if(mode==='route'&&!journey())mode='circle'
  if(opts.travelMode!==mode){opts.travelMode=mode;settings()}
  render(true);if(tab===2)refreshRaces()
@@ -1194,7 +1231,10 @@ async function action(key,arg,el){
   case 'allJson':downloadSteps('2000-01-01',now);break
   case 'tab':go(+arg);break
   case 'goals':go(1);break
-  case 'unit':u=+arg;render(true,true);break
+  case 'unit':u=+arg;spaceView=false;cosmosZoom=null;render(true,true);break
+  case 'spaceView':if(canCosmos()){spaceView=arg==='space';cosmosZoom=null;render(true,true)}break
+  case 'cosmosZoom':if(inCosmos()){let m=cosmos();cosmosZoom=Math.max(m.autoStage,Math.min(2,m.stage+(arg==='out'?1:-1)));if(cosmosZoom===m.autoStage)cosmosZoom=null;render(false)}break
+  case 'cosmosDetail':if(inCosmos())cosmosDetail();break
   case 'bar':date=arg;u=u===2?1:0;render(true,true);break
   case 'record':
    date=arg;u=statsUnit
@@ -1378,7 +1418,7 @@ $('#grip').onpointerup=e=>{
 }
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e})
 let resize
-window.addEventListener('resize',()=>{clearTimeout(resize);resize=setTimeout(()=>{if(!modal.open){render(true);map.resize()}},130)})
+window.addEventListener('resize',()=>{clearTimeout(resize);resize=setTimeout(()=>{if(!modal.open){render(true);if(!inCosmos())map.resize()}},130)})
 async function links(){
  const hash=location.hash.slice(1);if(!hash)return
  history.replaceState(null,'',location.pathname)

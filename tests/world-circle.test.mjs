@@ -17,11 +17,11 @@ test('13,975 km from Vienna forms an exact circle even across the date line',()=
 })
 test('Whole ring fits above mobile sheet and beside desktop panel',()=>{
  for(const [w,h,offset,mobile] of [[360,600,354,true],[390,715,354,true],[1080,655,340,false]]){
-  for(const d of [3500,13975.4,MAX_AIR_RADIUS+1]){
-   const f=worldCircleFrame(w,h,offset,mobile,d)
+  for(const d of [3500,13975.4,MAX_AIR_RADIUS+1])for(const extraTop of [0,48]){
+   const f=worldCircleFrame(w,h,offset,mobile,d,extraTop)
    assert.ok(f.radius>14)
    assert.ok(f.x-f.radius>f.left&&f.x+f.radius<f.right&&f.y-f.radius>f.top&&f.y+f.radius<f.bottom)
-   assert.equal(Math.round(Math.min(MAX_AIR_RADIUS,d)*f.scale),Math.round(f.radius))
+   assert.ok(Math.abs(Math.min(MAX_AIR_RADIUS,d)*f.scale-f.radius)<1e-8)
   }
  }
 })

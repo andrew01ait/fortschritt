@@ -13,10 +13,10 @@ export function fromHome(home,place){
  return [Math.sin(direction)*r,-Math.cos(direction)*r]
 }
 
-export function worldCircleFrame(width,height,offset,mobile,distance){
+export function worldCircleFrame(width,height,offset,mobile,distance,controlOffset=0){
  const left=mobile?0:Math.min(width,offset+30)
  const right=width-(mobile?0:40)
- const top=mobile?60:72
+ const top=(mobile?60:72)+controlOffset
  const bottom=height-(mobile?offset+23:66)
  const radius=Math.min((right-left)/2-12,(bottom-top)/2-4)
  if(radius<14)return null
