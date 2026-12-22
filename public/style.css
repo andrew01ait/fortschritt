@@ -883,3 +883,15 @@ body:not(.onMap) .over{display:none}
  .cosmos-mode.onMap:not(.expanded) #body>.cosmos-card b{font-size:.92rem}
  .cosmos-mode.onMap:not(.expanded) #body>.cosmos-card-main>span{font-size:.76rem}
 }
+
+/* Gesamt: keep both view selectors in one compact mobile row, leaving the
+   map action column clear. Normal map modes retain their existing controls. */
+@media (max-width:760px){
+ #switch.has-cosmos{left:calc((100% - 52px)/2);width:min(280px,calc(100% - 76px));display:flex;align-items:center;justify-content:center;gap:5px}
+ #switch.has-cosmos>.seg,#switch.has-cosmos .cosmos-switch .seg{flex:1 1 auto;padding:3px;gap:2px;border-radius:13px;min-width:0}
+ #switch.has-cosmos .cosmos-switch{margin:0;flex:1 1 auto;min-width:0}
+ #switch.has-cosmos button,#switch.has-cosmos .cosmos-switch button{height:44px;min-width:44px;flex-direction:column;gap:2px;padding:2px 3px;border-radius:10px;font-size:.73rem;line-height:1.13;white-space:nowrap}
+ #switch.has-cosmos .cosmos-switch button:last-child{min-width:65px}
+ #switch.has-cosmos button .icon{width:17px;height:17px;flex-shrink:0}
+ #cosmos .cosmos-scene{top:68px}
+}

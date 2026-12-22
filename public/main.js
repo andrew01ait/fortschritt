@@ -317,6 +317,7 @@ function render(reset=false,animate=false){
  $('#body').scrollTop=reset?0:was
  const showMap=tab===0,showCosmos=inCosmos()
  document.body.className=(showMap?'onMap ':'')+(draft||homeDraft?'editing ':'')+(expanded?'expanded ':'')+(mini?'mini ':'')+(showCosmos?'cosmos-mode ':'')
+ $('#switch').classList.toggle('has-cosmos',canCosmos())
  $('#switch').innerHTML=seg('mode',[['circle',I('circle-dot',17)+'Kreise'],['route',I('route',17)+'Strecke']],mode)+(canCosmos()?`<div class="cosmos-switch">${seg('spaceView',[['earth',I('earth',16)+'Erde'],['space',I('moon',16)+'Weltraum']],showCosmos?'space':'earth')}</div>`:'')
  $('#cosmos').hidden=!showCosmos
  $('#cosmosTools').hidden=!showCosmos
