@@ -1,4 +1,4 @@
-import {racePeriod,repeatLabel} from '../../../public/rounds.js'
+import {racePeriod,repeatLabel,graceDeadline,lateRoundOpen} from '../../../public/rounds.js'
 import {today,valid,shift,week,range,DAY} from '../../../public/core.js'
 const fail=(msg,status=400)=>{throw Object.assign(Error(msg),{status})}
 const random=()=>crypto.randomUUID().replaceAll('-','')
@@ -133,29 +133,75 @@ export async function execute(db,b,now=Date.now(),date=today()){
   period=racePeriod(r,b.roundStart)
   if(period.start!==b.roundStart)fail('Ungültiger Rundenbeginn.')
  }
+ const ownScore=(round)=>round.start===r.start
+  ?one('SELECT distance,data_through AS through FROM players WHERE race=? AND player=?',id,token)
+  :one('SELECT distance,data_through AS through FROM round_scores WHERE race=? AND player=? AND round_start=?',id,token,round.start)
+ const validateScore=(round,lastDay,required=false)=>{
+  const {distance}=b
+  const through=b.through??null
+  if(!Number.isSafeInteger(distance)||distance<0||distance>450000*(1+(Date.parse(lastDay)-Date.parse(round.start))/DAY))fail('Ungültige Distanz.')
+  if((required||through!==null)&&(!valid(through)||through<round.start||through>lastDay))fail('Ungültiger Datenstand.')
+  return {distance,through}
+ }
+ if(op==='lateScore'){
+  if(!valid(b.roundStart)||b.roundStart<r.start||b.roundStart>current.start||!canSee(r,b.roundStart)||(!r.series&&b.roundStart!==r.start))fail('Diese Runde ist nicht verfügbar.',403)
+  const late=racePeriod(r,b.roundStart)
+  if(late.start!==b.roundStart)fail('Ungültiger Rundenbeginn.')
+  if(!lateRoundOpen(late.end,date,now))fail('Die Nachfrist ist nicht offen.',409)
+  const {distance,through}=validateScore(late,late.end,true)
+  // Late distances can change a distance rank but never add/remove a finish.
+  if(late.start===r.start){
+   await q(`UPDATE players SET distance=?,data_through=?,updated=?
+    WHERE race=? AND player=? AND (data_through IS NULL OR data_through<=?)
+    AND (distance<>? OR data_through IS NOT ?)`,distance,through,now,id,token,through,distance,through).run()
+  }else{
+   await q(`INSERT INTO round_scores(race,round_start,player,distance,finish,updated,data_through) VALUES(?,?,?,?,NULL,?,?)
+    ON CONFLICT(race,round_start,player) DO UPDATE SET distance=excluded.distance,data_through=excluded.data_through,updated=excluded.updated
+    WHERE (round_scores.data_through IS NULL OR round_scores.data_through<=excluded.data_through)
+    AND (round_scores.distance<>excluded.distance OR round_scores.data_through IS NOT excluded.data_through)`,id,late.start,token,distance,now,through).run()
+  }
+  return {ok:true}
+ }
  const {start,end}=period,initial=start===r.start
  if(op==='score'&&start<=date&&date<=end&&(b.roundStart===start||initial&&b.roundStart==null)){
-  const distance=b.distance
-  if(!Number.isSafeInteger(distance)||distance<0||distance>450000*(1+(Date.parse(date)-Date.parse(start))/DAY))fail('Ungültige Distanz.')
+  const {distance,through}=validateScore(period,date)
   if(initial){
-   await q(`UPDATE players SET distance=?,finish=CASE WHEN ?>=? THEN COALESCE(finish,?) ELSE NULL END,updated=?
-    WHERE race=? AND player=? AND distance<>?`,distance,distance,r.target,now,now,id,token,distance).run()
+   await q(`UPDATE players SET distance=?,finish=CASE WHEN ?>=? THEN COALESCE(finish,?) ELSE NULL END,updated=?,data_through=COALESCE(?,data_through)
+    WHERE race=? AND player=? AND (data_through IS NULL OR data_through<=?)
+    AND (distance<>? OR (? IS NOT NULL AND data_through IS NOT ?))`,distance,distance,r.target,now,now,through,id,token,through,distance,through,through).run()
   }else{
-   await q(`INSERT INTO round_scores(race,round_start,player,distance,finish,updated) VALUES(?,?,?,?,?,?)
+   await q(`INSERT INTO round_scores(race,round_start,player,distance,finish,updated,data_through) VALUES(?,?,?,?,?,?,?)
     ON CONFLICT(race,round_start,player) DO UPDATE SET distance=excluded.distance,
     finish=CASE WHEN excluded.finish IS NULL THEN NULL ELSE COALESCE(round_scores.finish,excluded.finish) END,
-    updated=excluded.updated WHERE round_scores.distance<>excluded.distance`,
-    id,start,token,distance,distance>=r.target?now:null,now).run()
+    updated=excluded.updated,data_through=COALESCE(excluded.data_through,round_scores.data_through)
+    WHERE (round_scores.data_through IS NULL OR round_scores.data_through<=excluded.data_through)
+    AND (round_scores.distance<>excluded.distance OR (excluded.data_through IS NOT NULL AND round_scores.data_through IS NOT excluded.data_through))`,
+    id,start,token,distance,distance>=r.target?now:null,now,through).run()
   }
  }
- const order=' ORDER BY finish IS NULL ASC,finish ASC,distance DESC,updated ASC,nickname ASC'
+ const order=' ORDER BY unreported ASC,finish IS NULL ASC,finish ASC,CASE WHEN finish IS NOT NULL THEN nickname END ASC,distance DESC,updated ASC,nickname ASC'
  const players=initial
-  ?await all(`SELECT nickname,distance,finish,updated,player=? AS me FROM players
+  ?await all(`SELECT nickname,distance,finish,updated,data_through AS through,player=? AS me,
+    data_through IS NULL AND distance=0 AND finish IS NULL AS unreported FROM players
     WHERE race=? AND (joined_round IS NULL OR joined_round=?)`+order,token,id,start)
   :await all(`SELECT * FROM (SELECT p.nickname,COALESCE(s.distance,0) AS distance,s.finish AS finish,
-    COALESCE(s.updated,p.updated) AS updated,p.player=? AS me,s.updated IS NULL AS unreported
+    COALESCE(s.updated,p.updated) AS updated,s.data_through AS through,p.player=? AS me,s.updated IS NULL AS unreported
     FROM players p LEFT JOIN round_scores s ON p.race=s.race AND p.player=s.player AND s.round_start=?
     WHERE p.race=? AND (p.continuing_from<=? OR p.joined_round=?))`+order,token,start,id,start,start)
+ const graceRounds=[]
+ if(op==='score'||op==='status'){
+  let candidate=current
+  // At most two completed local days normally; include one extra for a
+  // 23-hour DST day and check each deadline using the actual server clock.
+  for(let i=0;i<4;i++){
+   if(canSee(r,candidate.start)&&lateRoundOpen(candidate.end,date,now)){
+    const mine=await ownScore(candidate)
+    graceRounds.push({...candidate,distance:mine?.distance??null,through:mine?.through??null})
+   }
+   if(!r.series||candidate.start===r.start)break
+   candidate=racePeriod(r,shift(candidate.start,-1))
+  }
+ }
  let previous=null,next=null
  if(!initial){
   const before=racePeriod(r,shift(start,-1)).start
@@ -166,5 +212,6 @@ export async function execute(db,b,now=Date.now(),date=today()){
   const after=shift(end,1)
   next=canSee(r,after)?after:r.continuingFrom
  }
- return {...describe(r,period),owner,invite:owner?r.invite:null,players,pending,previous,next}
+ return {...describe(r,period),owner,invite:owner?r.invite:null,players,pending,previous,next,graceRounds,
+  graceUntil:lateRoundOpen(end,date,now)?graceDeadline(end):null}
 }

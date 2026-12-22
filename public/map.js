@@ -1,7 +1,8 @@
 import './lib/leaflet.js'
 import {fitRoute,routeSection} from './journey.js'
 import {tile,colors} from './tiles.js'
-import {point,dist,splitRoute,DEFAULT,rad} from './core.js'
+import {point,dist,splitRoute,DEFAULT,EARTH,rad} from './core.js'
+import {fromHome,MAX_AIR_RADIUS,useWorldCircle,worldCircleFrame} from './world-circle.js'
 const L=window.L
 const bounded=(x,a,b)=>x>=a&&x<=b
 const local=(z,x,y)=>z===7&&bounded(x,68,71)&&bounded(y,43,45)||z===11&&bounded(x,1116,1118)&&bounded(y,709,711)||z===4&&bounded(x,7,9)&&bounded(y,4,6)
@@ -44,6 +45,51 @@ export function makeMap(host,act){
   }catch{failed.add(key);setTimeout(()=>{failed.delete(key)},40000)}finally{pending.delete(key)}
  }
  window.addEventListener('online',()=>{failed.clear();schedule()})
+ let atlasLand=null,atlasHome=''
+ function drawWorld(w,h,c){
+  const {home,km,show,goal,accent}=state,distance=km[3]
+  const mobile=matchMedia('(max-width:760px)').matches
+  const f=worldCircleFrame(w,h,state.offset,mobile,distance)
+  const homeEl=marker('homePin'),goalEl=marker('flagPin'),kmEl=marker('kmPin')
+  for(const el of [homeEl,goalEl,kmEl])el.hidden=true
+  marker('approx').hidden=true
+  ctx.fillStyle=c.water;ctx.fillRect(0,0,w,h)
+  if(!f)return
+  const {x,y,radius,scale,left,right,top,bottom}=f
+  const project=([dx,dy])=>[x+dx*scale,y+dy*scale]
+  const disk=(r)=>{ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI)}
+  const key=home.join(',')
+  if(world&&(key!==atlasHome||!atlasLand)){
+   atlasHome=key;atlasLand=world.map(poly=>poly.map(([lon,lat])=>fromHome(home,[lat,lon])))
+  }
+  ctx.save()
+  disk(MAX_AIR_RADIUS*scale);ctx.clip()
+  ctx.strokeStyle=c.border;ctx.fillStyle=c.land;ctx.lineWidth=.65
+  for(const poly of atlasLand||[]){
+   // Don't fill across the projection singularity at the antipode.
+   if(poly.some((p,i)=>i&&Math.hypot(p[0]-poly[i-1][0],p[1]-poly[i-1][1])>MAX_AIR_RADIUS/2))continue
+   ctx.beginPath()
+   poly.forEach((p,i)=>{const [u,v]=project(p);if(i)ctx.lineTo(u,v);else ctx.moveTo(u,v)})
+   ctx.closePath();ctx.fill();ctx.stroke()
+  }
+  ctx.restore()
+  disk(radius);ctx.fillStyle=accent+'1c';ctx.fill()
+  if(show)for(const i of [2,1,0]){
+   const r=km[i]*scale
+   if(r<17||r>=radius-4)continue
+   disk(r);ctx.setLineDash([4,4]);ctx.strokeStyle=state.colors[i];ctx.lineWidth=1.5;ctx.stroke()
+  }
+  ctx.setLineDash([])
+  disk(radius);ctx.strokeStyle='#ffffffed';ctx.lineWidth=5;ctx.stroke()
+  ctx.strokeStyle=accent;ctx.lineWidth=2.8;ctx.stroke()
+  homeEl.hidden=false;pos(homeEl,[x,y])
+  if(goal){
+   const [gx,gy]=project(fromHome(home,goal))
+   if(Math.hypot(gx-x,gy-y)>27&&gx>left+17&&gx<right-17&&gy>top+12&&gy<bottom-12){
+    goalEl.classList.toggle('flip',gx>w-158);goalEl.hidden=false;pos(goalEl,[gx,gy])
+   }
+  }
+ }
  function draw(){
   raf=0;if(!map._loaded||!state)return
   const z=map.getZoom(),o=origin(),{x:w,y:h}=map.getSize(),dpr=Math.min(2,window.devicePixelRatio||1)
@@ -52,6 +98,7 @@ export function makeMap(host,act){
   }
   ctx.setTransform(dpr,0,0,dpr,0,0)
   const c=colors[night?'dark':'light'],worldsize=256*2**z
+  if(state.worldCircle){drawWorld(w,h,c);return}
   const project=a=>{let [x,y]=projection(a,z);x-=o.x;y-=o.y;x+=worldsize*Math.round((w/2-x)/worldsize);return [x,y]}
   const tz=z<3.05?Math.max(1,Math.floor(z)-1):z<6.45?4:z<9.5?7:z<10.85?Math.floor(z)-1:z<13.45?11:Math.min(14,Math.floor(z)-1)
   const size=256*2**(z-tz),tiles=[],count=2**tz,labels=[],absent=[]
@@ -95,15 +142,16 @@ export function makeMap(host,act){
   for(const el of [homeEl,goalEl,kmEl])vis(el,false)
   if(circles||mode==='home'){
    if(circles){
-    for(const i of [2,1,0]){
+    for(const i of unit===3?[3,2,1,0]:[2,1,0]){
      if((!show&&unit!==i)||!km[i])continue
      const k=km[i],sel=i===unit,color=sel?accent:state.colors[i]
+     if(k>=Math.PI*EARTH)continue
      const px=k/40030.23*worldsize/Math.cos(home[0]*rad)
      if(px<4||px>Math.max(w,h)*6)continue
      const ring=Array.from({length:361},(_,a)=>project(point(home,k,a)))
      const wrap=ring.some(([x],n)=>n&&Math.abs(x-ring[n-1][0])>worldsize/2)
      line(ring,night?'rgba(0,0,0,.2)':'rgba(255,255,255,.82)',sel?5.8:3.8)
-     if(!wrap&&k<Math.PI*6371/2){ctx.fillStyle=color+(sel?'20':'06');ctx.fill()}
+     if(!wrap&&k<Math.PI*EARTH/2){ctx.fillStyle=color+(sel?'20':'06');ctx.fill()}
      line(ring,color,sel?3.5:2.1,sel?[]:[7,5])
      if(sel&&px>58){
       const [x,y]=project(point(home,k,56));reserve(x,y,20,20)
@@ -205,6 +253,12 @@ export function makeMap(host,act){
  map.on('movestart',()=>{moving=true});map.on('moveend',()=>{moving=false;schedule()});map.on('move resize zoom',schedule);document.fonts.ready.then(schedule)
  return {
   update(s,reset=false,animate=false){
+   s.worldCircle=useWorldCircle(s.mode,s.unit,s.km[s.unit])
+   if(!state||s.worldCircle!==state.worldCircle){
+    const method=s.worldCircle?'disable':'enable'
+    for(const k of ['dragging','scrollWheelZoom','doubleClickZoom','touchZoom','keyboard','boxZoom'])map[k]?.[method]()
+    host.parentElement.classList.toggle('world-circle',s.worldCircle)
+   }
    s.selected=!reset&&!s.preview&&s.mode==='route'?state?.selected??-1:-1
    state=s;night=s.night
    s.sections=s.parts.map(({from,to,ink})=>({points:routeSection(s.route,from,to),ink}))
@@ -219,7 +273,7 @@ export function makeMap(host,act){
    fit(false,false,section.points)
   },
   resize(){map.invalidateSize({animate:false});fit()},
-  focus(p,z=14){map.setView(center(p,z),z,{animate:false})},fit,zoom:v=>map.setZoom(clamp(map.getZoom()+v,1.25,18)),
+  focus(p,z=14){if(state.worldCircle)return;map.setView(center(p,z),z,{animate:false})},fit,zoom:v=>map.setZoom(clamp(map.getZoom()+v,1.25,18)),
   center:()=>map.getCenter(),getz:()=>map.getZoom()
  }
 }

@@ -77,3 +77,27 @@ export function trendWindow(list,unit,page=0){
  }
  return {points,lastRecord:points.filter(p=>p.value!=null).at(-1),start:points[0].date,end,page,older:page<windows.length-1,newer:page>0}
 }
+
+// Totals count only the steps actually recorded, including today and zeros.
+export function recordedYears(rows,now){
+ const years=new Map()
+ for(const [d,steps] of Object.entries(rows)){
+  if(!valid(d)||d>now||!Number.isFinite(steps)||steps<0)continue
+  const year=d.slice(0,4)
+  const entry=years.get(year)||{year,count:0,steps:0,first:d,last:d}
+  entry.count++
+  entry.steps+=steps
+  if(d<entry.first)entry.first=d
+  if(d>entry.last)entry.last=d
+  years.set(year,entry)
+ }
+ return [...years.values()].sort((a,b)=>a.year.localeCompare(b.year))
+}
+
+// Compare like with like: partial first/current years and years with gaps
+// contribute to lifetime totals, never to the full-year average.
+export function fullYearAverage(years,now){
+ return average(years.filter(({year,count,first,last})=>
+  last<now&&first===year+'-01-01'&&last===year+'-12-31'&&count===1+(Date.parse(last)-Date.parse(first))/86400000
+ ).map(y=>y.steps))
+}

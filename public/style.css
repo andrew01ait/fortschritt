@@ -711,3 +711,115 @@ body:not(.onMap) .over{display:none}
  .account #source span{display:none}
  .account #source .icon{display:block}
 }
+
+.annual-values{display:grid;gap:3px;padding:10px 12px;border-radius:12px;background:var(--soft)}
+.annual-values small,.annual-panel>.between small{color:var(--sub)}
+.annual-title{margin-top:4px;font-size:.88rem}
+.annual-bars{justify-content:safe center;overflow-x:auto}
+.annual-bars:after{display:none}
+.annual-bars button{min-width:40px;max-width:76px}
+.annual-panel .note{margin:0}
+
+.world-credit{display:none}
+.world-circle .world-credit{display:inline}
+.world-circle .standard-credit,.world-circle #scale,.world-circle .zooms{display:none}
+.world-circle #map{cursor:default}
+.world-circle #homePin{width:30px;height:30px;box-shadow:0 0 0 4px color-mix(in srgb,var(--ac) 18%,transparent);border-width:2px}
+.world-circle #homePin .icon{width:17px}
+.world-circle #homePin b{top:calc(100% + 4px);font-size:.72rem;padding:1px 5px}
+.world-circle #flagPin b{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* Compact challenge overview. Large artwork stays in the race detail. */
+.race-actions,.personal-quest,.compact-race,.past-challenges{border:1px solid var(--line);border-radius:16px;background:var(--soft);color:var(--ink)}
+.race-actions{padding:12px;display:grid;gap:10px}
+.race-actions strong,.race-actions small{display:block}
+.race-actions small,.personal-quest small,.compact-race small{color:var(--sub);font-size:.8rem}
+.race-actions .duo{gap:8px}
+.race-actions .duo button{min-height:42px}
+.compact-race{--race-tone:#8a4224;--race-image:url('/postcards/group.webp');--race-bg:#ffe8ca;display:grid;grid-template-columns:52px minmax(0,1fr) 18px;gap:10px;align-items:center;text-align:left;width:100%;padding:11px 12px}
+.compact-race.week,.personal-quest.week{--race-tone:#096657;--race-image:url('/postcards/week.webp');--race-bg:#d4f1de}
+.compact-race.month,.personal-quest.month{--race-tone:#6d459d;--race-image:url('/postcards/month.webp');--race-bg:#ede4fb}
+.race-thumb{display:block;width:52px;aspect-ratio:1;border-radius:11px;background:var(--race-bg) var(--race-image) 75% center/cover no-repeat}
+.compact-race.custom .race-thumb{background-position:66% center}
+.race-lines{display:grid;min-width:0;gap:3px;grid-template-rows:1.04rem 1.32rem 1.06rem 1.1rem 1.12rem 6px}
+.race-lines>strong,.race-state>span,.race-kicker>span,.race-metric{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.race-lines>strong{font-size:1rem}
+.race-lines>small,.race-kicker,.race-state{display:flex;align-items:center;gap:5px;line-height:1.1}
+.race-kicker{justify-content:space-between;color:var(--race-tone);font-size:.76rem;font-weight:750}
+.race-state,.race-metric{font-size:.82rem}
+.race-state .icon{color:var(--race-tone)}
+.race-metric{font-weight:750}
+.race-lines .track,.personal-quest .track{display:block;height:6px}
+.race-lines .track b,.personal-quest .track b{background:var(--race-tone)}
+.personal-quest{display:grid;gap:5px;padding:11px 12px;font-size:.84rem}
+.personal-quest .text{color:var(--race-tone);min-height:34px;padding:2px 0}
+.personal-quest strong,.personal-quest .text{display:flex;align-items:center;gap:5px}
+.personal-quest strong,.personal-quest .between:first-child b{color:var(--race-tone)}
+.past-challenges>summary{cursor:pointer;padding:11px 12px;font-weight:750}
+.past-challenges>summary span{float:right;color:var(--sub);font-size:.84rem}
+.past-challenges>div{display:grid;gap:7px;padding:0 7px 7px}
+[data-mode=dark] .compact-race.custom{--race-tone:#ffb97a}
+[data-mode=dark] :is(.compact-race,.personal-quest).week{--race-tone:#6ee6be}
+[data-mode=dark] :is(.compact-race,.personal-quest).month{--race-tone:#cfabff}
+@media(max-width:350px){
+ .compact-race{grid-template-columns:40px minmax(0,1fr) 15px;gap:6px;padding-inline:8px}
+ .race-thumb{width:40px}
+}
+#personalGoalForm .duo button{min-height:44px;padding-inline:5px;font-size:.86rem}
+
+/* Keep the compact rows, with room for a postcard at the trailing edge. */
+.illustrated-race{position:relative;isolation:isolate;overflow:hidden;grid-template-columns:minmax(0,1fr);--race-image-width:clamp(82px,30%,128px);padding-inline-end:calc(var(--race-image-width) + 6px)}
+.illustrated-race .race-thumb{position:absolute;inset:0 0 0 auto;z-index:-1;width:var(--race-image-width);height:100%;border-radius:0;aspect-ratio:auto;mask-image:linear-gradient(90deg,transparent 0%,#000 29%)}
+.illustrated-race .race-lines{grid-column:1}
+.personal-quest{padding:0;gap:0;overflow:hidden}
+.personal-hero{display:grid;grid-template-columns:minmax(0,1fr) clamp(84px,38%,175px);min-height:105px;background:var(--race-bg)}
+.personal-hero-copy{display:grid;align-content:center;gap:3px;min-width:0;padding:11px 0 11px 12px}
+.personal-hero-heading{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
+.personal-hero-art{background:var(--race-image) 72% center/cover no-repeat;mask-image:linear-gradient(90deg,transparent,#000 38%)}
+.personal-hero strong{color:var(--race-tone);font-size:.92rem}
+.personal-hero small{color:var(--ink);font-weight:550}
+.personal-steps{font-size:clamp(1.34rem,5vw,1.66rem);letter-spacing:-.03em;line-height:1.04}
+.personal-foot{display:grid;gap:3px;padding:8px 12px 3px}
+.personal-foot>.between:first-child b{color:var(--race-tone)}
+[data-mode=dark] .personal-quest.week{--race-bg:#123f43}
+[data-mode=dark] .personal-quest.month{--race-bg:#342e57}
+[data-mode=dark] .illustrated-race .race-thumb,[data-mode=dark] .personal-hero-art{filter:brightness(.78)}
+@media(max-width:350px){
+ .illustrated-race{--race-image-width:82px}
+}
+
+/* The exact same illustrated card anchors details and round history. */
+.race-details{display:grid;gap:10px}
+.race-details .note{margin:0}
+.race-detail-summary{cursor:default}
+.race-standing-head strong{font-size:1rem}
+.race-standing-head .ico{width:38px;height:38px}
+.race-standings{display:grid;gap:5px}
+.race-standing{display:grid;grid-template-columns:24px minmax(0,1fr) max-content;gap:4px 8px;align-items:center;padding:8px 9px;border-radius:12px;background:var(--soft);font-size:.875rem}
+.race-standing.my-row{background:var(--tint)}
+.race-position{display:grid;place-items:center;min-height:24px;border-radius:50%;font-weight:750;color:var(--sub)}
+.race-position.position-1{background:#ffcf61;color:#583800}
+.race-position.position-2{background:#c9dae5;color:#2e4661}
+.race-position.position-3{background:#efac80;color:#6b2b13}
+.race-person{min-width:0;line-height:1.26;overflow-wrap:anywhere}
+.race-person>small{display:block;color:var(--sub);font-size:.73rem}
+.race-standing .track{grid-column:2/-1;height:5px}
+.race-grace{display:grid;gap:3px;padding:8px 10px;border-radius:10px;background:var(--soft)}
+
+.race-me{font-size:.75rem;color:var(--sub);font-weight:500;white-space:nowrap}
+.race-details.week{--race-detail-tone:#096657}
+.race-details.month{--race-detail-tone:#6d459d}
+.race-details.custom{--race-detail-tone:#8a4224}
+[data-mode=dark] .race-details.week{--race-detail-tone:#6ee6be}
+[data-mode=dark] .race-details.month{--race-detail-tone:#cfabff}
+[data-mode=dark] .race-details.custom{--race-detail-tone:#ffb97a}
+.race-standing .track b{background:var(--race-detail-tone)}
+.personal-forecast{display:flex;align-items:center;gap:6px;min-height:25px;color:var(--race-tone);font-size:.8rem;font-weight:750}
+.personal-forecast .icon{flex:none}
+.personal-forecast.unknown,.personal-forecast.after{color:var(--sub)}
+.race-period-badge{display:inline-block;padding:2px 6px;border-radius:20px;background:color-mix(in srgb,var(--race-tone) 10%,var(--bg));color:var(--race-tone);font-size:.72rem;font-weight:800;line-height:1.15;white-space:nowrap;vertical-align:middle}
+.race-kicker-rank{display:flex;align-items:center;gap:2px}
+.race-kicker-rank>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.race-kicker-rank>.icon{flex:none}
+#pwaUpdate:not([hidden]){position:fixed;z-index:20;right:12px;bottom:calc(var(--nav) + 10px);display:flex;align-items:center;gap:8px;max-width:calc(100% - 24px);padding:6px 6px 6px 10px;border:1px solid var(--line);border-radius:13px;background:var(--bg);box-shadow:var(--small);font-size:.82rem;font-weight:700}
+#pwaUpdate button{min-height:36px;padding:4px 8px;white-space:nowrap;font-size:.81rem}

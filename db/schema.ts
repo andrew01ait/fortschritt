@@ -9,7 +9,7 @@ export const players = sqliteTable("players", {
   player: text("player").notNull(), nickname: text("nickname").notNull(),
   distance: integer("distance").notNull().default(0), finish: integer("finish"),
   updated: integer("updated").notNull(),
-  joinedRound: text("joined_round"), continuingFrom: text("continuing_from")
+  joinedRound: text("joined_round"), continuingFrom: text("continuing_from"), dataThrough: text("data_through")
 },t=>[primaryKey({columns:[t.race,t.player]}), unique().on(t.race,t.nickname)]);
 // The original players row holds the first round, including pre-series races.
 export const raceSeries = sqliteTable("race_series", {
@@ -18,7 +18,7 @@ export const raceSeries = sqliteTable("race_series", {
 });
 export const roundScores = sqliteTable("round_scores", {
   race: text("race").notNull(), roundStart: text("round_start").notNull(), player: text("player").notNull(),
-  distance: integer("distance").notNull(), finish: integer("finish"), updated: integer("updated").notNull()
+  distance: integer("distance").notNull(), finish: integer("finish"), updated: integer("updated").notNull(), dataThrough: text("data_through")
 },t=>[
   primaryKey({columns:[t.race,t.roundStart,t.player]}),
   foreignKey({columns:[t.race,t.player],foreignColumns:[players.race,players.player]}).onDelete("cascade")
